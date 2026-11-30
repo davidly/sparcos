@@ -1,0 +1,26 @@
+@echo off
+setlocal
+if "%~1"=="" (
+    echo Usage: %~nx0 source-basename [0|1|2|3|fast] >&2
+    exit /b 2
+)
+set "opt=%~2"
+if not defined opt set "opt=2"
+for %%o in (0 1 2 3 fast) do if "%opt%"=="%%o" goto opt_ok
+echo Invalid optimization level. Use 0, 1, 2, 3, or fast. >&2
+exit /b 2
+:opt_ok
+set "tc=%~dp0..\gcc-14.3.0-windows-x64\bin\sparc-buildroot-linux-uclibc"
+pushd "%~dp0" || exit /b 1
+if not exist "%~1.f90" (
+    echo Source not found: "%~1.f90" >&2
+    goto failed
+)
+"%tc%-gfortran.exe" -O%opt% -mcpu=v8 -static "%~1.f90" -o "%~1.elf" || goto failed
+"%tc%-objdump.exe" -d "%~1.elf" > "%~1.txt" || goto failed
+popd
+exit /b 0
+
+:failed
+popd
+exit /b 1
