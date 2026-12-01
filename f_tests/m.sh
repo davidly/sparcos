@@ -1,5 +1,6 @@
 #!/bin/bash
 #set -x
+set -e
 
 if [ "$1" == "" ]; then
     echo "Usage: m.sh <sourcefile> [optlevel]"
@@ -13,10 +14,12 @@ else
     optlevel="$2"
 fi
 
-gccpath="../gcc-14.3.0/bin"
+source "$(dirname -- "$0")/../tools/test-toolchain.sh"
 
-$gccpath/sparc-linux-gfortran -O$optlevel $1.for -o $1.elf -static
-$gccpath/sparc-buildroot-linux-uclibc-objdump -d $1.elf >$1.txt
+mkdir -p "bin$optlevel"
+
+"$gfortran" -mcpu=v8 -O$optlevel $1.for -o "bin$optlevel/$1.elf" -static
+"$objdump" -d "bin$optlevel/$1.elf" >"bin$optlevel/$1.txt"
 
 #cp $1.for /mnt/c/users/david/onedrive/sparcos/f_tests
 #cp $1.elf /mnt/c/users/david/onedrive/sparcos/f_tests

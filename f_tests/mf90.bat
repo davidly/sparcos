@@ -16,8 +16,9 @@ if not exist "%~1.f90" (
     echo Source not found: "%~1.f90" >&2
     goto failed
 )
-"%tc%-gfortran.exe" -O%opt% -mcpu=v8 -static "%~1.f90" -o "%~1.elf" || goto failed
-"%tc%-objdump.exe" -d "%~1.elf" > "%~1.txt" || goto failed
+if not exist "bin%opt%" mkdir "bin%opt%"
+"%tc%-gfortran.exe" -O%opt% -mcpu=v8 -static "%~1.f90" -o "bin%opt%\%~1.elf" || goto failed
+"%tc%-objdump.exe" -d "bin%opt%\%~1.elf" > "bin%opt%\%~1.txt" || goto failed
 popd
 exit /b 0
 

@@ -1,21 +1,21 @@
 #!/bin/bash
 #set -x
-
-if [ "$1" == "" ]; then
-    optflags="2"
-else
-    optflags="$1"
-fi
+set -e
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
 
 for arg in sieve e mm ttt;
 do
     echo $arg
-    m.sh $arg $optflags
+    for optflag in 0 1 2 3 fast; do
+        "$script_dir/m.sh" "$arg" "$optflag"
+    done
 done
 
-for arg in primes;
+for arg in primes unformatted arrays complexmath recursion int64bits characters;
 do
     echo $arg
-    mf90.sh $arg $optflags
+    for optflag in 0 1 2 3 fast; do
+        "$script_dir/mf90.sh" "$arg" "$optflag"
+    done
 done
 

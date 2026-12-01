@@ -1,11 +1,15 @@
 @echo off
 setlocal
-set "opt=%~1"
-if not defined opt set "opt=2"
 for %%a in (sieve e mm ttt) do (
     echo %%a
-    call "%~dp0m.bat" %%a "%opt%" || exit /b 1
+    for %%o in (0 1 2 3 fast) do (
+        call "%~dp0m.bat" %%a %%o || exit /b 1
+    )
 )
-echo primes
-call "%~dp0mf90.bat" primes "%opt%" || exit /b 1
+for %%a in (primes unformatted arrays complexmath recursion int64bits characters) do (
+    echo %%a
+    for %%o in (0 1 2 3 fast) do (
+        call "%~dp0mf90.bat" %%a %%o || exit /b 1
+    )
+)
 exit /b 0

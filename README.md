@@ -11,6 +11,79 @@ Supervisor mode is not implemented. Only usermode static binaries will run.
 
 Sparcos was built and tested on Windows running on both AMD64 and Arm64. It was also tested on Ubuntu running on both AMD64 and Arm64. It was built for RISC-V64 and run on RISC-V64 hardware and in my RVOS emulator as well. Also tested on 64-bit Raspbery PI 5 and 32-bit Raspberry PI 4.
 
+## Running all tests
+
+After building the test binaries, run `./runall.sh` on macOS/Linux or
+`runall.bat` on Windows from the repository root to run both `c_tests`
+and `f_tests`. Emulator selections such as `nested` are forwarded to both
+suites: `./runall.sh nested` or `runall.bat nested`. Each suite keeps its
+own output file and baseline comparison. Both suites run even if one
+reports a failure; the root script returns nonzero if either suite does.
+
+The Fortran suite includes these additional self-checking tests at all five
+optimization levels. Each exits nonzero on failure and prints one stable
+success line:
+
+- `unformatted`: mixed-kind sequential records, rewind/backspace/EOF, and
+  byte-level big-endian stream I/O. Named temporary files are deleted on
+  close; scratch files currently hit the emulator's unsupported `umask` syscall.
+- `arrays`: allocation with nondefault bounds, negative/nonunit strides,
+  array descriptors, copy-in/copy-out temporaries, transpose, reductions,
+  and overlapping assignment.
+- `complexmath`: single/double complex arithmetic, division, conjugation,
+  magnitude, and complex square root with finite-value tolerances.
+- `recursion`: 49 recursive frames with live local arrays and mixed arguments
+  extending beyond the SPARC argument registers.
+- `int64bits`: signed division/remainders, multiword arithmetic, cross-word
+  shifts/extraction/rotation, and bit operations.
+- `characters`: character results, hidden lengths, substrings, strided
+  character arrays, internal formatted I/O, and conversion-error handling.
+
+These tests avoid IEEE special-value assertions that `-Ofast` may invalidate.
+
+## macOS Apple Silicon cross-compiler
+
+The native macOS tools use GCC 14.3.0 and binutils 2.43.1 to produce static,
+32-bit big-endian SPARC v8 Linux/uClibc executables. C, C++, fixed-form
+Fortran, free-form Fortran, and assembly are supported. Target headers,
+startup objects, libgcc, and libstdc++ come from the checksum-verified
+Bootlin `sparcv8--uclibc--stable-2025.08-1` SDK; the compiler programs,
+binutils, and libgfortran are built from source on the Mac. Linux host
+executables from that SDK are not used. LTO and libquadmath are disabled.
+
+Install Xcode Command Line Tools and Homebrew prerequisites, then build:
+
+```sh
+xcode-select --install  # Only if developer tools are not already installed.
+brew install gmp mpfr libmpc isl
+cd ~/github/sparcos
+JOBS=8 bash tools/build-macos-toolchain.sh /private/tmp/sparcos-macos-build
+```
+
+The build downloads its source archives, checks SHA-256 hashes, and installs
+under `toolchains/sparc-gcc-14.3.0-macos`. Keep the work directory to resume
+a build; use a fresh work directory if changing the installation prefix
+(the optional second argument). The installed tools depend on the Homebrew
+libraries in `/opt/homebrew`.
+
+The test scripts select this compiler on macOS and keep the existing
+`gcc-14.3.0` toolchain on Linux. No shell PATH changes are needed. Run the
+scripts from their test directory:
+
+```sh
+cd c_tests
+./m.sh e 2           # Compile the .c source as C++, matching the Linux scripts.
+./ma.sh esp          # Assembly with the C runtime.
+./maa.sh tf128       # Assembly without the C runtime.
+./mall.sh           # All C/C++ and assembly tests, plus nested sparcos.
+../sparcos bin2/e.elf
+cd ../f_tests
+./m.sh mm 2          # Fixed-form Fortran.
+./mf90.sh primes 2   # Free-form Fortran.
+./mall.sh           # All Fortran tests at all five optimization levels.
+../sparcos bin2/primes.elf
+```
+
 ## Windows x64 cross-compiler
 
 The Windows tools produce the same 32-bit big-endian SPARC Linux/uClibc

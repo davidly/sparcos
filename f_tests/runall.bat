@@ -24,12 +24,15 @@ if "%_sparcosruncmd%" == "" (
 set outputfile=test_sparcos.txt
 echo %date% %time% >%outputfile%
 
-set _elflist=primes sieve e ttt mm
+set _elflist=primes sieve e ttt mm unformatted arrays complexmath recursion int64bits characters
+set _folderlist=bin0 bin1 bin2 bin3 binfast
 
 ( for %%a in (%_elflist%) do (
     echo test %%a
-    echo test %%a >>%outputfile%
-    %_sparcosruncmd% %%a >>%outputfile%
+    for %%f in (%_folderlist%) do (
+        echo test %%f/%%a>>%outputfile%
+        %_sparcosruncmd% %%f\%%a.elf >>%outputfile%
+    )
 ))
 
 echo %date% %time% >>%outputfile%

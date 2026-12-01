@@ -1,5 +1,6 @@
 #!/bin/bash
 #set -x
+set -e
 
 if [ "$1" == "" ]; then
     echo "Usage: m.sh <sourcefile> [optlevel]"
@@ -18,17 +19,9 @@ else
     optlevel="$2"
 fi
 
-if [ "$(uname -s)" = "Darwin" ]; then
-    gccpath="../toolchains/sparc-gcc-15.1.0/bin"
-    gcc="$gccpath/sparc-linux-gnu-gcc"
-    objdump="$gccpath/sparc-linux-gnu-objdump"
-else
-    gccpath="../gcc-14.3.0/bin"
-    gcc="$gccpath/sparc-linux-gcc"
-    objdump="$gccpath/sparc-buildroot-linux-uclibc-objdump"
-fi
+source "$(dirname -- "$0")/../tools/test-toolchain.sh"
 
-mkdir bin"$optlevel" 2>/dev/null
+mkdir -p "bin$optlevel"
 
 # use -mcpu=v7 to generate mulscc instructions for integer multiplication
 "$gcc" -x c++ -O"$optlevel" -mcpu=v8 "$1.c" -o "bin$optlevel/$1.elf" -l:libstdc++.a -static

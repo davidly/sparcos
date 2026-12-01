@@ -24,11 +24,13 @@ outputfile="test_sparcos.txt"
 date_time=$(date)
 echo "$date_time" >$outputfile
 
-for arg in primes sieve e ttt mm;
+for arg in primes sieve e ttt mm unformatted arrays complexmath recursion int64bits characters;
 do
     echo $arg
-    echo test $arg >>$outputfile
-    $_sparcosruncmd $arg.elf >>$outputfile
+    for optflag in 0 1 2 3 fast; do
+        echo test bin$optflag/$arg >>$outputfile
+        $_sparcosruncmd "bin$optflag/$arg.elf" >>$outputfile
+    done
 done
 
 date_time=$(date)
