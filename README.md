@@ -41,6 +41,104 @@ success line:
 
 These tests avoid IEEE special-value assertions that `-Ofast` may invalidate.
 
+## Linux / WSL cross-compiler
+
+The scripts require a 32-bit SPARC v8 Linux/uClibc toolchain with C++,
+GNU Fortran, and static target libraries. Installing only a SPARC assembler
+or a 64-bit SPARC compiler is insufficient. The following x86-64 Ubuntu/WSL
+procedure reproduces the GCC 14.3.0 installation tested with both suites.
+It starts with the checksum-verified Bootlin SDK for binutils, libc, and
+libstdc++, then builds the compiler programs and missing Fortran runtime.
+The SDK alone does not include GNU Fortran.
+
+Install host prerequisites:
+
+```sh
+sudo apt update
+sudo apt install build-essential bison flex texinfo xz-utils curl dos2unix
+```
+
+Download and verify the sources into a work directory outside the checkout:
+
+```sh
+cd ~/github/sparcos
+repo=$PWD
+work=$HOME/sparcos-toolchain-build
+prefix=$repo/gcc-14.3.0
+target=sparc-buildroot-linux-uclibc
+jobs=8                     # Reduce this on machines with less RAM.
+mkdir -p "$work/downloads" "$work/src" "$work/linux-gcc-build"
+cd "$work/downloads"
+curl -fL --retry 3 -o linux-toolchain.tar.xz \
+  https://toolchains.bootlin.com/downloads/releases/toolchains/sparcv8/tarballs/sparcv8--uclibc--stable-2025.08-1.tar.xz
+curl -fL --retry 3 -o gcc-14.3.0.tar.xz \
+  https://ftp.gnu.org/gnu/gcc/gcc-14.3.0/gcc-14.3.0.tar.xz
+printf '%s  %s\n' \
+  5d099c4ecdac8e030e04e5b5139e635a9a1faa64bb77f452b33ef469f93b6e46 linux-toolchain.tar.xz \
+  e0dc77297625631ac8e50fa92fffefe899a4eb702592da5c32ef04e2293aca3a gcc-14.3.0.tar.xz \
+  | sha256sum -c -
+tar -xf linux-toolchain.tar.xz -C "$work"
+tar -xf gcc-14.3.0.tar.xz -C "$work/src"
+cd "$work/src/gcc-14.3.0"
+./contrib/download_prerequisites --no-isl
+```
+
+GCC's downloader verifies its GMP, MPFR, MPC, and gettext archives. Use a
+fresh installation prefix for the initial copy; keep the work directory
+if resuming a build:
+
+```sh
+test ! -e "$prefix" || { echo 'Installation prefix already exists'; exit 1; }
+cp -a "$work/sparcv8--uclibc--stable-2025.08-1" "$prefix"
+(cd "$prefix" && ./relocate-sdk.sh)
+export PATH="$prefix/bin:$PATH"
+cd "$work/linux-gcc-build"
+"$work/src/gcc-14.3.0/configure" \
+  --target="$target" --prefix="$prefix" \
+  --with-sysroot="$prefix/$target/sysroot" --with-cpu=v8 \
+  --enable-languages=c,c++,fortran --enable-__cxa_atexit \
+  --enable-threads=posix --enable-tls --with-gnu-as --with-gnu-ld \
+  --disable-multilib --disable-nls --disable-libssp --disable-libquadmath \
+  --disable-libquadmath-support --disable-decimal-float --without-zstd \
+  --disable-plugin --disable-lto --disable-bootstrap --disable-werror
+make MAKEINFO=true -j"$jobs" all-gcc
+make MAKEINFO=true install-gcc
+
+# SPARC v8 has no compare-and-swap instruction. Disable libbacktrace's
+# cross-configure assumptions about atomic operations.
+libbacktrace_cv_sys_sync=no libbacktrace_cv_sys_atomic=no \
+  make MAKEINFO=true -j"$jobs" all-target-libgcc configure-target-libbacktrace
+# Without atomics, GCC 14's backtrace sources have unused variables.
+make -C "$target/libbacktrace" MAKEINFO=true WARN_FLAGS="-Wall -Wextra" -j"$jobs"
+libbacktrace_cv_sys_sync=no libbacktrace_cv_sys_atomic=no \
+  make MAKEINFO=true -j"$jobs" all-target-libgfortran
+make MAKEINFO=true install-target-libgfortran
+for tool in gcc g++ gfortran; do
+  ln -sf "$target-$tool" "$prefix/bin/sparc-linux-$tool"
+done
+```
+
+Build the emulator and tests, then run both suites:
+
+```sh
+cd "$repo"
+bash m.sh
+(cd c_tests && bash mall.sh)
+(cd f_tests && bash mall.sh)
+bash runall.sh
+```
+
+The test scripts select `gcc-14.3.0/bin` directly; future shells need no
+PATH changes. Run tests in a terminal so terminal-control tests have a TTY.
+The raw baseline comparisons include timestamps, paths, environment values,
+addresses, and timings, so those differences can make `runall` return
+nonzero even when the deterministic results match. On x86-64 Linux,
+`tf128` also succeeds where the checked-in baseline records a failure.
+
+Keep the work directory until the Windows build below is complete if both
+host toolchains are needed. Afterwards it contains only disposable sources,
+archives, and build objects; the installed toolchains are self-contained.
+
 ## macOS Apple Silicon cross-compiler
 
 The native macOS tools use GCC 14.3.0 and binutils 2.43.1 to produce static,
@@ -106,8 +204,7 @@ JOBS=8 bash tools/build-windows-toolchain.sh \
     "$PWD/gcc-14.3.0" "$HOME/github/buildroot/dl" "$HOME/sparcos-win-build"
 bash tools/install-windows-toolchain.sh \
     "$HOME/sparcos-win-build/gcc-14.3.0-windows-x64" \
-    /mnt/c/Users/david/OneDrive/sparcos \
-    /mnt/c/Users/david/AppData/Local/Sparcos/toolchains
+    /mnt/c/github/sparcos
 ```
 
 The build reads the GCC 14.3.0, binutils 2.43.1, GMP 6.3.0, MPFR 4.1.1,
@@ -115,7 +212,54 @@ and MPC 1.3.1 release archives from Buildroot's respective download
 subdirectories. If those archives are missing, recover them using the
 matching Buildroot checkout and its download cache.
 
-The last argument stores the compiler on local NTFS, with a junction named
+### Windows build without a Buildroot download cache
+
+If you built the Linux compiler using the procedure above, its verified
+GCC prerequisite sources can also build the Windows tools. These are GMP
+6.2.1, MPFR 4.1.0, and MPC 1.2.1. Prepare the cache layout and a work copy
+of the Windows helper selecting those versions (the helper's defaults
+instead match the original Buildroot cache):
+
+```sh
+cd ~/github/sparcos
+repo=$PWD
+work=$HOME/sparcos-toolchain-build
+src=$work/src/gcc-14.3.0
+dl=$work/windows-downloads
+mkdir -p "$dl"/{gcc,binutils,gmp,mpfr,mpc}
+ln -sf "$work/downloads/gcc-14.3.0.tar.xz" "$dl/gcc/"
+curl -fL --retry 3 -o "$dl/binutils/binutils-2.43.1.tar.xz" \
+  https://ftp.gnu.org/gnu/binutils/binutils-2.43.1.tar.xz
+printf '%s  %s\n' \
+  13f74202a3c4c51118b797a39ea4200d3f6cfbe224da6d1d95bb938480132dfd \
+  "$dl/binutils/binutils-2.43.1.tar.xz" | sha256sum -c -
+ln -sf "$src/gmp-6.2.1.tar.bz2" "$dl/gmp/"
+ln -sf "$src/mpfr-4.1.0.tar.bz2" "$dl/mpfr/"
+ln -sf "$src/mpc-1.2.1.tar.gz" "$dl/mpc/"
+sed -e 's/gmp-6.3.0.tar.xz/gmp-6.2.1.tar.bz2/g' \
+    -e 's/gmp-6.3.0/gmp-6.2.1/g' \
+    -e 's/mpfr-4.1.1.tar.xz/mpfr-4.1.0.tar.bz2/g' \
+    -e 's/mpfr-4.1.1/mpfr-4.1.0/g' \
+    -e 's/mpc-1.3.1/mpc-1.2.1/g' \
+    tools/build-windows-toolchain.sh > "$work/build-windows.sh"
+JOBS=8 bash "$work/build-windows.sh" "$repo/gcc-14.3.0" "$dl" "$work/windows"
+
+# Include the Fortran C interoperability header installed by the Linux
+# runtime build; the Windows helper already copies libgfortran and finclude.
+target=sparc-buildroot-linux-uclibc
+staged=$work/windows/gcc-14.3.0-windows-x64
+cp "$repo/gcc-14.3.0/lib/gcc/$target/14.3.0/include/ISO_Fortran_binding.h" \
+   "$staged/lib/gcc/$target/14.3.0/include/"
+bash tools/install-windows-toolchain.sh "$staged" /mnt/c/github/sparcos
+```
+
+Install the MinGW prerequisites from the preceding Windows section first,
+and finish the Linux Fortran runtime build before starting the Windows
+helper so that it copies the complete target libraries. Use a fresh
+Windows work directory if changing prerequisites or configure options.
+The installer expects its destination not to exist.
+
+The optional third installer argument stores the compiler on local NTFS, with a junction named
 `gcc-14.3.0-windows-x64` inside `sparcos`. The sysroot has Linux headers
 whose names differ only by case, and the installer preserves both names
 using NTFS case-sensitive subdirectories. OneDrive can prevent enabling
