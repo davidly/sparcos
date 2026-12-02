@@ -10,7 +10,7 @@ extern void emulator_invoke_sparc_trap6( Sparc & cpu );                         
 extern const char * emulator_symbol_lookup( uint32_t address, uint32_t & offset );             // returns the best guess for a symbol name and offset for the address
 extern void emulator_hard_termination( Sparc & cpu, const char *pcerr, uint64_t error_value ); // show an error and exit
 
-#if defined(__FLOAT128__) || defined(__SIZEOF_FLOAT128__) // afaik only g++ on x86/amd64/arm64 support this.
+#if defined(__FLOAT128__) || defined(__SIZEOF_FLOAT128__) || ( defined(__FLT128_MANT_DIG__) && 113 == __FLT128_MANT_DIG__ ) // afaik only g++ on x86/amd64/arm64 support this.
     typedef __float128 quadfp_t;
     #define HAS_QUADFP_PRECISION 1
     #include <quadmath.h>
@@ -297,7 +297,7 @@ private:
         #ifdef TARGET_BIG_ENDIAN
             * (quadfp_t *) ( & fregs[ fr ] ) = q;
         #else
-            #ifdef HAS_QUADFP_PRECISION
+            #if HAS_QUADFP_PRECISION
                 flip_dwords128( (uint32_t *) & fregs[ fr ], (uint32_t *) & q );
             #else
                 * (quadfp_t *) ( & fregs[ fr ] ) = q; // wrong in many ways
@@ -312,7 +312,7 @@ private:
         #ifdef TARGET_BIG_ENDIAN
             return * (quadfp_t *) ( & fregs[ fr ] );
         #else
-            #ifdef HAS_QUADFP_PRECISION
+            #if HAS_QUADFP_PRECISION
                 quadfp_t q;
                 flip_dwords128( (uint32_t *) &q, (uint32_t *) & fregs[ fr ] );
                 return q;

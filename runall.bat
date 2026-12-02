@@ -1,16 +1,10 @@
 @echo off
 setlocal
-rem Run both suites even if one reports a failure or baseline difference.
-set "status=0"
-for %%s in (c_tests f_tests) do (
-    echo Running %%s
-    pushd "%~dp0%%s"
-    if errorlevel 1 (
-        set "status=1"
-    ) else (
-        call ".\runall.bat" %*
-        if errorlevel 1 set "status=1"
-        popd
-    )
+rem Test definitions, scheduling, and comparison live in Python.
+where py >nul 2>nul
+if errorlevel 1 (
+    python "%~dp0runall.py"  %*
+) else (
+    py -3 "%~dp0runall.py"  %*
 )
-exit /b %status%
+exit /b %errorlevel%
