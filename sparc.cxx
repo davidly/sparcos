@@ -773,7 +773,11 @@ void Sparc::trace_fregs()
                     if ( 0.0 != q )
                     {
                         char buffer[ 128 ];
-                        quadmath_snprintf( buffer, sizeof( buffer ), "%.30Qe", q );
+                        #if USE_QUADMATH
+                            quadmath_snprintf( buffer, sizeof( buffer ), "%.30Qe", q );
+                        #else
+                            snprintf( buffer, sizeof( buffer ), "%.30Le", q );
+                        #endif
                         tracer.Trace( "qreg[%u] = %s\n", r, buffer );
                     }
                 }
