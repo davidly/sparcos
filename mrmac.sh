@@ -15,4 +15,4 @@ quad_flags=()
 if "$CXX" -dM -E -x c++ /dev/null | grep -Eq '__FLT128_MANT_DIG__ 113|__SIZEOF_FLOAT128__|__FLOAT128__'; then
     quad_flags=(-lquadmath)
 fi
-"$CXX" -isysroot "$sdk" -DSPARCOS -O3 -DNDEBUG -fsigned-char -fno-builtin -I . sparcos.cxx sparc.cxx -o sparcos "${quad_flags[@]}"
+"$CXX" -isysroot "$sdk" -DSPARCOS -O3 -DNDEBUG -fsigned-char -I . sparcos.cxx sparc.cxx -o sparcos "${quad_flags[@]}"

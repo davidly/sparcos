@@ -63,19 +63,23 @@ struct Sparc
 
     inline uint32_t getui32( uint32_t o )
     {
+        uint32_t x;
+        memcpy( &x, getmem( o ), sizeof( x ) );
         #ifdef TARGET_BIG_ENDIAN
-            return * (uint32_t *) getmem( o );
+            return x;
         #else
-            return flip_endian32( * (uint32_t *) getmem( o ) );
+            return flip_endian32( x );
         #endif
     } //getui32
 
     inline uint16_t getui16( uint32_t o )
     {
+        uint16_t x;
+        memcpy( &x, getmem( o ), sizeof( x ) );
         #ifdef TARGET_BIG_ENDIAN
-            return * (uint16_t *) getmem( o );
+            return x;
         #else
-            return flip_endian16( * (uint16_t *) getmem( o ) );
+            return flip_endian16( x );
         #endif
     } //getui16
 
@@ -83,20 +87,18 @@ struct Sparc
 
     inline void setui32( uint32_t o, uint32_t val )
     {
-        #ifdef TARGET_BIG_ENDIAN
-            * (uint32_t *) getmem( o ) = val;
-        #else
-            * (uint32_t *) getmem( o ) = flip_endian32( val );
+        #ifndef TARGET_BIG_ENDIAN
+            val = flip_endian32( val );
         #endif
+        memcpy( getmem( o ), &val, sizeof( val ) );
     } //setui32
 
     inline void setui16( uint32_t o, uint16_t val )
     {
-        #ifdef TARGET_BIG_ENDIAN
-            * (uint16_t *) getmem( o ) = val;
-        #else
-            * (uint16_t *) getmem( o ) = flip_endian16( val );
+        #ifndef TARGET_BIG_ENDIAN
+            val = flip_endian16( val );
         #endif
+        memcpy( getmem( o ), &val, sizeof( val ) );
     } //setui16
 
     inline void setui8( uint32_t o, uint8_t val ) { * (uint8_t *) getmem( o ) = val; }
@@ -255,10 +257,10 @@ private:
     inline float getfloat( uint32_t o )
     {
         uint32_t u = getui32( o );
-        return * (float *) &u;
+        float f; memcpy( &f, &u, sizeof( f ) ); return f;
     } //getfloat
 
-    inline void setfloat( uint32_t o, float fval ) { setui32( o, * (uint32_t *) &fval ); }
+    inline void setfloat( uint32_t o, float fval ) { uint32_t u; memcpy( &u, &fval, sizeof( u ) ); setui32( o, u ); }
 
     static inline uint64_t flip_dwords64( uint64_t x )
     {
@@ -272,9 +274,11 @@ private:
     {
         assert( 0 == ( fr & 1 ) );
         #ifdef TARGET_BIG_ENDIAN
-            * (double *) ( & fregs[ fr ] ) = d;
+            memcpy( &fregs[ fr ], &d, sizeof( d ) );
         #else
-            * (uint64_t *) ( & fregs[ fr ] ) = flip_dwords64( * (uint64_t *) &d );
+            uint64_t bits; memcpy( &bits, &d, sizeof( bits ) );
+            bits = flip_dwords64( bits );
+            memcpy( &fregs[ fr ], &bits, sizeof( bits ) );
         #endif
     } //set_dreg
 
@@ -282,10 +286,11 @@ private:
     {
         assert( 0 == ( fr & 1 ) );
         #ifdef TARGET_BIG_ENDIAN
-            return * (double *) ( & fregs[ fr ] );
+            double d; memcpy( &d, &fregs[ fr ], sizeof( d ) ); return d;
         #else
-            uint64_t d = flip_dwords64( * (uint64_t *) ( & fregs[ fr ] ) );
-            return * (double *) &d;
+            uint64_t bits; memcpy( &bits, &fregs[ fr ], sizeof( bits ) );
+            bits = flip_dwords64( bits );
+            double d; memcpy( &d, &bits, sizeof( d ) ); return d;
         #endif
     } //get_dreg
 
@@ -302,12 +307,12 @@ private:
         assert( 0 == ( fr & 3 ) );
 
         #ifdef TARGET_BIG_ENDIAN
-            * (quadfp_t *) ( & fregs[ fr ] ) = q;
+            memcpy( &fregs[ fr ], &q, sizeof( q ) );
         #else
             #if HAS_QUADFP_PRECISION
                 flip_dwords128( (uint32_t *) & fregs[ fr ], (uint32_t *) & q );
             #else
-                * (quadfp_t *) ( & fregs[ fr ] ) = q; // wrong in many ways
+                memcpy( &fregs[ fr ], &q, sizeof( q ) ); // wrong in many ways
             #endif
         #endif
     } //set_qreg
@@ -317,14 +322,14 @@ private:
         assert( 0 == ( fr & 3 ) );
 
         #ifdef TARGET_BIG_ENDIAN
-            return * (quadfp_t *) ( & fregs[ fr ] );
+            quadfp_t q; memcpy( &q, &fregs[ fr ], sizeof( q ) ); return q;
         #else
             #if HAS_QUADFP_PRECISION
                 quadfp_t q;
                 flip_dwords128( (uint32_t *) &q, (uint32_t *) & fregs[ fr ] );
                 return q;
             #else
-                return * (quadfp_t *) ( & fregs[ fr ] ); // wrong in many ways
+                quadfp_t q; memcpy( &q, &fregs[ fr ], sizeof( q ) ); return q; // wrong in many ways
             #endif
         #endif
     } //get_qreg
