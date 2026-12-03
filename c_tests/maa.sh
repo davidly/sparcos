@@ -25,7 +25,8 @@ source "$(dirname -- "$0")/../tools/test-toolchain.sh"
 "$gcc" -nostdlib -mcpu=v8 $1.s -o $1.elf -static
 
 # generate disassembly
-"$objdump" -d $1.elf >$1.txt
+# Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
+if [ "${BUILD_LISTINGS:-0}" = 1 ]; then "$objdump" -d $1.elf >$1.txt; fi
 
 #cp $1.s /mnt/c/users/david/onedrive/sparcos/c_tests
 #cp $1.elf /mnt/c/users/david/onedrive/sparcos/c_tests

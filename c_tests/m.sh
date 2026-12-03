@@ -30,7 +30,8 @@ mkdir -p "bin$optlevel"
 #"$gcc" -x c++ -O"$optlevel" -S -fverbose-asm -mcpu=v8 "$1.c" -o "bin$optlevel/$1.s"
 
 # generate disassembly
-"$objdump" -d "bin$optlevel/$1.elf" >"bin$optlevel/$1.txt"
+# Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
+if [ "${BUILD_LISTINGS:-0}" = 1 ]; then "$objdump" -d "bin$optlevel/$1.elf" >"bin$optlevel/$1.txt"; fi
 
 #cp $1.c /mnt/c/users/david/onedrive/sparcos/c_tests
 #cp bin$optlevel/$1.elf /mnt/c/users/david/onedrive/sparcos/c_tests/bin$optlevel

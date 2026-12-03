@@ -20,7 +20,10 @@ if not exist "bin%opt%\" (
     mkdir "bin%opt%" || goto failed
 )
 "%tc%-g++.exe" -x c++ -O%opt% -mcpu=v8 -static "%~1.c" -o "bin%opt%\%~1.elf" || goto failed
+rem Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
+if not "%BUILD_LISTINGS%"=="1" goto skip_listing
 "%tc%-objdump.exe" -d "bin%opt%\%~1.elf" > "bin%opt%\%~1.txt" || goto failed
+:skip_listing
 popd
 exit /b 0
 

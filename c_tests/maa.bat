@@ -11,7 +11,10 @@ if not exist "%~1.s" (
     goto failed
 )
 "%tc%-gcc.exe" -nostdlib -mcpu=v8 -static "%~1.s" -o "%~1.elf" || goto failed
+rem Assembly listings (.txt) are off by default; set BUILD_LISTINGS=1 to write them.
+if not "%BUILD_LISTINGS%"=="1" goto skip_listing
 "%tc%-objdump.exe" -d "%~1.elf" > "%~1.txt" || goto failed
+:skip_listing
 popd
 exit /b 0
 
