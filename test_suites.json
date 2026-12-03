@@ -184,6 +184,7 @@
         {
           "path": "c_tests/test_sparcos.txt",
           "baseline": "c_tests/baseline_test_sparcos.txt",
+          "linux_baseline": "c_tests/baseline_test_sparcos_linux.txt.gz",
           "suites": [
             "c",
             "assembly"
