@@ -358,6 +358,9 @@ Use `./mrmac.sh` to build the host emulator. It selects Homebrew `g++-14` when
 available (override with `CXX=/path/to/g++`), uses the SDK selected by `xcrun`,
 and links libquadmath when the compiler supports binary128. Ensure the host GCC compiler and its libquadmath are installed and `g++-14` is
 on `PATH`.
+For GCC, the script defaults to a macOS 15.0 deployment target to avoid older
+GCC releases inferring invalid version numbers on newer hosts. Override this
+with `MACOSX_DEPLOYMENT_TARGET` if needed.
 Apple's `/usr/bin/g++` is Clang and does not provide binary128 on Apple Silicon;
 its reduced-precision fallback cannot pass `c_tests/tf128.elf`. The guest SPARC
 cross-compiler is separate from this host compiler.

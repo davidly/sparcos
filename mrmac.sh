@@ -11,8 +11,15 @@ if [ -z "${CXX:-}" ]; then
     fi
 fi
 sdk="$(xcrun --show-sdk-path)"
+# Older GCC releases infer an invalid deployment target on newer macOS hosts.
+# GCC 14 was built for macOS 15; keep that baseline unless explicitly overridden.
+deployment_flags=()
+if "$CXX" -dM -E -x c++ /dev/null | grep -q '__GNUC__' &&
+   ! "$CXX" -dM -E -x c++ /dev/null | grep -q '__clang__'; then
+    deployment_flags=("-mmacosx-version-min=${MACOSX_DEPLOYMENT_TARGET:-15.0}")
+fi
 quad_flags=()
 if "$CXX" -dM -E -x c++ /dev/null | grep -Eq '__FLT128_MANT_DIG__ 113|__SIZEOF_FLOAT128__|__FLOAT128__'; then
     quad_flags=(-lquadmath)
 fi
-"$CXX" -isysroot "$sdk" -DSPARCOS -O3 -DNDEBUG -fsigned-char -I . sparcos.cxx sparc.cxx -o sparcos "${quad_flags[@]}"
+"$CXX" -isysroot "$sdk" "${deployment_flags[@]}" -DSPARCOS -O3 -DNDEBUG -fsigned-char -I . sparcos.cxx sparc.cxx -o sparcos "${quad_flags[@]}"
