@@ -1,8 +1,4 @@
-ARCH=$(uname -m)
-LDFLAGS="-lm"
-
-if [ "$ARCH" = "x86_64" ]; then
-            LDFLAGS="$LDFLAGS -lquadmath"
-fi
-
-g++ -DSPARCOS -O3 -I . sparcos.cxx sparc.cxx -o sparcos -static $LDFLAGS
+#!/bin/bash
+set -e
+script_dir="$(cd -- "$(dirname -- "$0")" && pwd)"
+exec "$script_dir/tools/build-host.sh" debug sparcos "$@"

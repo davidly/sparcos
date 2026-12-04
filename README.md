@@ -367,7 +367,7 @@ through that runner as well.
 
 ### Native macOS build and binary128
 
-Use `./mrmac.sh` to build the host emulator. It selects Homebrew `g++-14` when
+Use `./mr.sh` to build the host emulator. It selects Homebrew `g++-14` when
 available (override with `CXX=/path/to/g++`), uses the SDK selected by `xcrun`,
 and links libquadmath when the compiler supports binary128. Ensure the host GCC compiler and its libquadmath are installed and `g++-14` is
 on `PATH`.
@@ -412,3 +412,28 @@ outer executable while retaining automatic inner-binary selection. Legacy
 suffixed binary locations are fallback options; canonical `bin` builds win.
 For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
 `x64os/x32bin/<inner-emulator>`.
+
+## Host builds on Linux and macOS
+
+```sh
+./m.sh     # Debug: -O0 -g3, DEBUG defined, assertions enabled
+./mr.sh    # Release: -O3, NDEBUG defined
+```
+
+Both launchers work from any current directory and write the named emulator in
+the checkout. Linux links statically by default; use `STATIC=0` for dynamic
+linking. macOS uses the selected SDK and normal system linking. The shared
+`tools/build-host.sh` contains the platform and compiler selection.
+
+Set `CXX` to a compiler executable (for example `CXX=clang++ ./mr.sh`).
+`CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `LDLIBS` accept whitespace-separated
+flags; additional quoted compiler arguments may be passed to either launcher.
+Use `OUTPUT=/path/to/emulator` to choose another output, or
+`CXXFLAGS=-flto ./mr.sh` to enable link-time optimization. `--help` lists the
+interface. Old platform/compiler-specific host launchers have been removed;
+Windows batch files and guest cross-compilation scripts retain their own roles.
+
+On macOS, the default SPARC build prefers versioned Homebrew GCC (starting with
+`g++-14`) for binary128. It preserves the deployment-target workaround for older
+GCC and honors `MACOSX_DEPLOYMENT_TARGET`. On Linux ARM/RISC-V, native binary128
+`long double` needs only libm; other binary128 GCC builds link libquadmath.
