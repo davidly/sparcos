@@ -30471,7 +30471,7 @@ test tttusp
 moves: 6493
 iterations: 1
 test tf128
-tf128 failure (only sparcos built with g++ on x86/amd64/arm64 should work)
+tf128 completed with great success
 test bin0/ff
   rwxrwxrwx           8961  2026-03-01 19:43:31  /Users/david/OneDrive/sparcos/c_tests/ff.c
 test bin1/ff

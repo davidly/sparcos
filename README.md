@@ -130,10 +130,9 @@ bash runall.sh
 
 The test scripts select `gcc-14.3.0/bin` directly; future shells need no
 PATH changes. Run tests in a terminal so terminal-control tests have a TTY.
-The raw baseline comparisons include timestamps, paths, environment values,
-addresses, and timings, so those differences can make `runall` return
-nonzero even when the deterministic results match. On x86-64 Linux,
-`tf128` also succeeds where the checked-in baseline records a failure.
+Baseline comparison normalizes host metadata and known compiler-dependent
+fields as described below. Other output differences still make `runall` return
+nonzero. The binary128 baseline requires `tf128` to succeed.
 
 Keep the work directory until the Windows build below is complete if both
 host toolchains are needed. Afterwards it contains only disposable sources,
@@ -320,10 +319,24 @@ runners from modifying the same fixtures simultaneously.
 
 The original transcript filenames and baselines are retained. Each transcript
 also has a `.stderr` companion, and mismatches produce a `.diff`. A JSON results
-report records test status, commands, exit codes, and duration. Date headers and
-line endings are normalized for comparison; program output differences remain
-failures. `--output-dir PATH` places reports outside the checkout. A nonzero
-runner exit status indicates execution failures or baseline differences.
+report records test status, commands, exit codes, and duration. Comparison
+normalizes checkout prefixes, inherited host timezone observations, address fields,
+and file-search metadata; filenames and source sizes remain checked. Optional
+termios header features accept only their known constant values. m68's compiler
+transcript also ignores blank lines in legacy compiler banners.
+
+The deliberately overflow-heavy `ttypes` test documents compiler-dependent
+results. Comparison permits bounded float rounding (relative tolerance `2e-6`)
+and `sumB` variations for its affected `int32/int16`, `uint32/int32`, and
+`uint64/float` pairs, while preserving the operation, types, dimensions, other
+integer totals, and row count. Rust's `r32 acos` display permits `1e-6` relative
+rounding. These are specific field rules, not a general numeric tolerance;
+NaN/infinity, signed zero, missing rows, matrix results, and other output remain
+strict. The JSON report records accepted numeric-line counts, and raw transcripts
+retain the original values.
+
+`--output-dir PATH` places reports outside the checkout. A nonzero runner exit
+status indicates execution failures or remaining baseline differences.
 
 `--only` accepts an application name or test-name glob (quote globs in the shell).
 `--opt` selects optimization levels; both options disable full-suite baseline
