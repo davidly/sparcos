@@ -195,6 +195,21 @@ struct Sparc
         return regs[ ( cwp << 4 ) + r - 16 ]; // local or in for cwp
     } //Sparc_reg
 
+    // ABI spill slots are guest memory, including when read by a stack unwinder.
+    void spill_window()
+    {
+        uint32_t sp = Sparc_reg( 14 );
+        for ( uint32_t r = 16; r < 32; ++r )
+            setui32( sp + ( r - 16 ) * 4, Sparc_reg( r ) );
+    }
+
+    void fill_window()
+    {
+        uint32_t sp = Sparc_reg( 14 );
+        for ( uint32_t r = 16; r < 32; ++r )
+            Sparc_reg( r ) = getui32( sp + ( r - 16 ) * 4 );
+    }
+
     inline void setflag_c( bool f ) { psr &= ~( 1 << 20 ); psr |= ( ( 0 != f ) << 20 ); } // syscall success/failure is here
 
 private:

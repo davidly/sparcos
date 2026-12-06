@@ -613,8 +613,25 @@ void Sparc::handle_trap( uint32_t trap )
             case 8:     // fp_exception. the gnu compiler generates FCMPEx instructions with no trap handler installed. Ignore those traps.
             case 0x2a:  // division_by_zero. ignore for now
             case 0x82:  // sparc v7 software integer divide by zero. ignore for now
-            case 0x83:  // register window flush trap. no need to do anything because this is for free in the emulator
                 return;
+            case 0x83:  // Linux flush register windows (ta 3)
+            {
+                // GCC's unwinder walks and edits the saved frames in guest memory.
+                uint32_t original = get_cwp();
+                uint32_t window = next_restore_cwp( original );
+                for ( uint32_t count = 0; count < NWINDOWS - 1; ++count )
+                {
+                    if ( wim & ( 1u << window ) )
+                        break;
+                    set_cwp( window );
+                    spill_window();
+                    window = next_restore_cwp( window );
+                }
+                set_cwp( original );
+                // Reload callers from memory on restore, including unwinder edits.
+                wim = 1u << next_restore_cwp( original );
+                return;
+            }
             case 0x90:  // linux syscall
             {
                 emulator_invoke_svc( *this );

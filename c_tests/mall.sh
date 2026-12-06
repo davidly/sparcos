@@ -15,7 +15,7 @@ for arg in hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao \
            tcmp ttypes tarray trw trw2 terrno mm_old ttime fileops tpi \
            t_setjmp td tf tap tphi mm ts glob nantst pis tfo sleeptm \
            nqueens nq1d tdir  lenum tex trename triangle fact tld ff \
-           an ba fopentst tmmap tgets tenv na termiosf wumpus taux tsqrt tfpnan;
+           an ba fopentst tmmap tgets tenv na termiosf wumpus taux tsqrt tfpnan tunwind;
 do
     echo $arg
     for optflag in 0 1 2 3 fast;
@@ -31,7 +31,7 @@ do
     done
 done
 
-for arg in esp esp7 sievesp tttsp tttusp;
+for arg in esp esp7 sievesp tttsp tttusp twindow;
 do
     echo $arg
     "$script_dir/ma.sh" $arg

@@ -451,3 +451,17 @@ On macOS, the default SPARC build prefers versioned Homebrew GCC (starting with
 `g++-14`) for binary128. It preserves the deployment-target workaround for older
 GCC and honors `MACOSX_DEPLOYMENT_TARGET`. On Linux ARM/RISC-V, native binary128
 `long double` needs only libm; other binary128 GCC builds link libquadmath.
+
+### Register windows and C++ exception unwinding
+
+The Linux `ta 3` handler spills live caller register windows to big-endian guest ABI
+stack slots and makes subsequent restores reload callers from memory. Window
+overflow and underflow use the same endian-aware spill/fill operations. This
+allows GCC's unwinder to inspect and edit saved registers.
+
+`c_tests/twindow.s` checks register spill bytes, frames beyond the hardware window
+count, and reloads after edits to saved local/input registers. `tunwind.c` checks
+exception payloads and identity across rethrows, live local values, and exactly
+one destructor per frame in reverse order at depths 0, 3, 12, and 40. Both are
+part of the normal build and regression lists; `tunwind` runs at all five
+optimization levels.

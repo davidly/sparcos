@@ -31924,6 +31924,16 @@ conversions:
     d 0xc1e65a0bc0000000 fdtos 0xcf32d05e fdtoq 0xc01e65a0bc0000000000000000000000 fdtoi -2147483648
     q 0xc01e65a0bc0000000000000000000000 fqtos 0xcf32d05e fqtod 0xc1e65a0bc0000000 fqtoi -2147483648
 tfpnan completed with great success
+test bin0/tunwind
+tunwind completed with great success
+test bin1/tunwind
+tunwind completed with great success
+test bin2/tunwind
+tunwind completed with great success
+test bin3/tunwind
+tunwind completed with great success
+test binfast/tunwind
+tunwind completed with great success
 test esp
 271828182845904523536028747135266249775724709369995957496696762772407663035354759457138217852516642742746639193200305992181741359662904357290033429526059563073813232862794349076323382988075319
 done
@@ -31942,6 +31952,8 @@ moves: 6493
 iterations: 1
 test tf128
 tf128 completed with great success
+test twindow
+twindow completed with great success
 test bin0/ff
   rwxrwxrwx           8961  2026-03-01 19:43:31  /Users/david/OneDrive/sparcos/c_tests/ff.c
 test bin1/ff
