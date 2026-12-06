@@ -4,7 +4,7 @@ set apps=hidave tprintf tm tmuldiv ttt sieve e tstr targs tbits t tao ^
           tcmp ttypes tarray trw trw2 terrno mm_old ttime fileops tpi ^
           t_setjmp td tf tap tphi mm ts glob nantst pis tfo sleeptm ^
           nqueens nq1d tdir lenum tex trename triangle fact tld ff ^
-          an ba fopentst tmmap tgets tenv na termiosf wumpus taux
+          an ba fopentst tmmap tgets tenv na termiosf wumpus taux tsqrt tfpnan
 for %%a in (%apps%) do (
     echo %%a
     for %%o in (0 1 2 3 fast) do (

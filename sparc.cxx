@@ -13,6 +13,7 @@
 #include <assert.h>
 #include <limits.h>
 #include <math.h>
+#include <string.h>
 #include <cmath>
 
 #include <djltrace.hxx>
@@ -636,85 +637,152 @@ void Sparc::handle_trap( uint32_t trap )
     npc = tbr;
 } //handle_trap
 
-namespace Detail
+// NaN handling per the SPARC V8 manual, Appendix N "SPARC IEEE 754 Implementation Recommendations".
+// Hosts differ from SPARC (and from each other) in the NaN an invalid operation creates and in which
+// NaN operand propagates, so NaNs are handled here at the bit level rather than left to the host:
+//   - an invalid operation with no NaN operand, such as sqrt( -1.0 ) or 0.0 / 0.0, produces the
+//     default NaN: sign 0, exponent all 1s, fraction all 1s (0x7fffffff for single precision).
+//   - a single NaN operand propagates. A signaling NaN has its quiet bit set first.
+//   - with two NaN operands a signaling NaN wins over a quiet NaN, and rs2 wins over rs1 when
+//     both are signaling or both are quiet.
+//   - converting a NaN to another floating point format keeps the sign and the most significant
+//     fraction bits and sets the quiet bit.
+
+namespace SparcNaN
 {
-    template <typename T> struct FloatTraits
+    template <typename T> struct Bits;
+
+    template <> struct Bits<float>
     {
-        static bool is_nan( T val )
+        static uint32_t get( float f ) { uint32_t u; memcpy( &u, &f, sizeof( u ) ); return u; }
+        static float put( uint32_t u ) { float f; memcpy( &f, &u, sizeof( f ) ); return f; }
+
+        static bool is_nan( float f ) { uint32_t u = get( f ); return ( 0x7f800000 == ( u & 0x7f800000 ) ) && ( 0 != ( u & 0x007fffff ) ); }
+        static bool is_inf( float f ) { return 0x7f800000 == ( get( f ) & 0x7fffffff ); }
+        static bool is_signaling( float f ) { return is_nan( f ) && ( 0 == ( get( f ) & 0x00400000 ) ); }
+        static bool sign( float f ) { return 0 != ( get( f ) >> 31 ); }
+        static float quiet( float f ) { return put( get( f ) | 0x00400000 ); }
+        static float default_nan() { return put( 0x7fffffff ); }
+
+        // fraction left-aligned in 64 bits, for converting NaNs between formats
+        static uint64_t fraction( float f ) { return ( (uint64_t) ( get( f ) & 0x007fffff ) ) << 41; }
+        static float make_nan( bool s, uint64_t frac ) { return put( ( s ? 0x80000000 : 0 ) | 0x7fc00000 | (uint32_t) ( frac >> 41 ) ); }
+    }; //Bits<float>
+
+    template <> struct Bits<double>
+    {
+        static uint64_t get( double d ) { uint64_t u; memcpy( &u, &d, sizeof( u ) ); return u; }
+        static double put( uint64_t u ) { double d; memcpy( &d, &u, sizeof( d ) ); return d; }
+
+        static bool is_nan( double d ) { uint64_t u = get( d ); return ( 0x7ff0000000000000ull == ( u & 0x7ff0000000000000ull ) ) && ( 0 != ( u & 0x000fffffffffffffull ) ); }
+        static bool is_inf( double d ) { return 0x7ff0000000000000ull == ( get( d ) & 0x7fffffffffffffffull ); }
+        static bool is_signaling( double d ) { return is_nan( d ) && ( 0 == ( get( d ) & 0x0008000000000000ull ) ); }
+        static bool sign( double d ) { return 0 != ( get( d ) >> 63 ); }
+        static double quiet( double d ) { return put( get( d ) | 0x0008000000000000ull ); }
+        static double default_nan() { return put( 0x7fffffffffffffffull ); }
+
+        static uint64_t fraction( double d ) { return ( get( d ) & 0x000fffffffffffffull ) << 12; }
+        static double make_nan( bool s, uint64_t frac ) { return put( ( s ? 0x8000000000000000ull : 0 ) | 0x7ff8000000000000ull | ( frac >> 12 ) ); }
+    }; //Bits<double>
+
+#if HAS_QUADFP_PRECISION
+
+    template <> struct Bits<quadfp_t> // IEEE binary128: sign, 15-bit exponent, 112-bit fraction
+    {
+        struct parts { uint64_t hi, lo; }; // hi holds the sign, exponent, and top 48 fraction bits
+
+        static parts get( quadfp_t q )
         {
-            #ifdef _MSC_VER
-                return std::isnan( static_cast<double>( val ) );
+            uint64_t w[ 2 ];
+            memcpy( w, &q, sizeof( w ) );
+            #ifdef TARGET_BIG_ENDIAN
+                return { w[ 0 ], w[ 1 ] };
             #else
-                return __builtin_isnan( val );
+                return { w[ 1 ], w[ 0 ] };
             #endif
+        } //get
+
+        static quadfp_t put( parts p )
+        {
+            #ifdef TARGET_BIG_ENDIAN
+                uint64_t w[ 2 ] = { p.hi, p.lo };
+            #else
+                uint64_t w[ 2 ] = { p.lo, p.hi };
+            #endif
+            quadfp_t q;
+            memcpy( &q, w, sizeof( q ) );
+            return q;
+        } //put
+
+        static bool is_nan( quadfp_t q )
+        {
+            parts p = get( q );
+            return ( 0x7fff000000000000ull == ( p.hi & 0x7fff000000000000ull ) ) && ( ( 0 != ( p.hi & 0x0000ffffffffffffull ) ) || ( 0 != p.lo ) );
         } //is_nan
 
-        static bool is_inf( T val )
-        {
-            #ifdef _MSC_VER
-                return std::isinf( static_cast<double>( val ) );
-            #else
-                return __builtin_isinf( val );
-            #endif
-        } //is_inf
+        static bool is_inf( quadfp_t q ) { parts p = get( q ); return ( 0x7fff000000000000ull == ( p.hi & 0x7fffffffffffffffull ) ) && ( 0 == p.lo ); }
+        static bool is_signaling( quadfp_t q ) { return is_nan( q ) && ( 0 == ( get( q ).hi & 0x0000800000000000ull ) ); }
+        static bool sign( quadfp_t q ) { return 0 != ( get( q ).hi >> 63 ); }
+        static quadfp_t quiet( quadfp_t q ) { parts p = get( q ); p.hi |= 0x0000800000000000ull; return put( p ); }
+        static quadfp_t default_nan() { return put( { 0x7fffffffffffffffull, 0xffffffffffffffffull } ); }
 
-        static bool get_sign( T val )
-        {
-            #ifdef _MSC_VER
-                return ( std::signbit( static_cast<double>( val ) ) != 0 );
-            #else
-                return __builtin_signbit( val );
-            #endif
-        } //get_sign
+        static uint64_t fraction( quadfp_t q ) { parts p = get( q ); return ( ( p.hi & 0x0000ffffffffffffull ) << 16 ) | ( p.lo >> 48 ); }
 
-        static bool is_signaling( T val )
+        static quadfp_t make_nan( bool s, uint64_t frac )
         {
-            // Use the builtin if the compiler supports it (GCC 13+, Clang 11+)
-            #if defined(__has_builtin)
-                #if __has_builtin(__builtin_issignaling)
-                    return __builtin_issignaling( val );
-                #endif
-            #endif
+            return put( { ( s ? 0x8000000000000000ull : 0 ) | 0x7fff800000000000ull | ( frac >> 16 ), frac << 48 } );
+        } //make_nan
+    }; //Bits<quadfp_t>
 
-            // Fallback: If we can't detect it, assume it's not signaling 
-            // or use a custom bit-check if absolutely necessary.
-            (void)val;
-            return false; 
-        } //is_signaling
+#else // quadfp_t isn't binary128 here (see sparc.hxx), so treat it like a double. q instructions are known to be wrong
 
-        static T set_sign( T val, bool sign )
-        {
-            #ifdef _MSC_VER
-                // MSVC: Use double-based copysign for standard types
-                return static_cast<T>( std::copysign( static_cast<double>( val ), sign ? -1.0 : 1.0 ) );
-            #else
-                return __builtin_copysign( val, sign ? (T) -1.0 : (T) 1.0 );
-            #endif
-        } //set_sign
+    template <> struct Bits<quadfp_t>
+    {
+        static bool is_nan( quadfp_t q ) { return Bits<double>::is_nan( (double) q ); }
+        static bool is_inf( quadfp_t q ) { return Bits<double>::is_inf( (double) q ); }
+        static bool is_signaling( quadfp_t q ) { return Bits<double>::is_signaling( (double) q ); }
+        static bool sign( quadfp_t q ) { return Bits<double>::sign( (double) q ); }
+        static quadfp_t quiet( quadfp_t q ) { return (quadfp_t) Bits<double>::quiet( (double) q ); }
+        static quadfp_t default_nan() { return (quadfp_t) Bits<double>::default_nan(); }
+        static uint64_t fraction( quadfp_t q ) { return Bits<double>::fraction( (double) q ); }
+        static quadfp_t make_nan( bool s, uint64_t frac ) { return (quadfp_t) Bits<double>::make_nan( s, frac ); }
+    }; //Bits<quadfp_t>
 
-        static T get_nan()
-        {
-            #ifdef _MSC_VER
-                return std::numeric_limits<T>::quiet_NaN();
-            #else
-                return __builtin_nan("");
-            #endif
-        } //get_nan
-    }; //FloatTraits
+#endif
 
-    // Specialization for MSVC to prevent it from trying to do math on quadfp_t
-    #ifdef _MSC_VER
-        template <> struct FloatTraits<quadfp_t>
-        {
-            static bool is_nan(quadfp_t) { return false; }
-            static bool is_inf(quadfp_t) { return false; }
-            static bool get_sign(quadfp_t) { return false; }
-            static bool is_signaling(quadfp_t) { return false; }
-            static quadfp_t set_sign(quadfp_t v, bool) { return v; }
-            static quadfp_t get_nan() { quadfp_t q = {0}; return q; }
-        };
-    #endif
-} //Detail
+    // if either operand is a NaN, set result to the NaN SPARC produces and return true. a is rs1 and b is rs2
+
+    template <typename T> inline bool propagate( T a, T b, T & result )
+    {
+        using B = Bits<T>;
+        if ( B::is_signaling( b ) )
+            result = B::quiet( b );
+        else if ( B::is_signaling( a ) )
+            result = B::quiet( a );
+        else if ( B::is_nan( b ) )
+            result = b;
+        else if ( B::is_nan( a ) )
+            result = a;
+        else
+            return false;
+        return true;
+    } //propagate
+
+    template <typename T> inline bool propagate( T a, T & result )
+    {
+        if ( !Bits<T>::is_nan( a ) )
+            return false;
+        result = Bits<T>::quiet( a );
+        return true;
+    } //propagate
+
+    template <typename To, typename From> inline To convert( From v )
+    {
+        if ( Bits<From>::is_nan( v ) )
+            return Bits<To>::make_nan( Bits<From>::sign( v ), Bits<From>::fraction( v ) );
+        return (To) v;
+    } //convert
+} //SparcNaN
 
 template <typename T> inline uint32_t Sparc::compare_floating( T a, T b, bool NaN_trap )
 {
@@ -730,12 +798,12 @@ template <typename T> inline uint32_t Sparc::compare_floating( T a, T b, bool Na
     tracer.Trace( "a as double %lf, b as double %lf\n", (double) a, (double) b );
 #endif
 
-    using FT = Detail::FloatTraits<T>;
+    using B = SparcNaN::Bits<T>;
 
-    bool anan = FT::is_nan( a );
-    bool bnan = FT::is_nan( b );
+    bool anan = B::is_nan( a );
+    bool bnan = B::is_nan( b );
 
-    if ( ( NaN_trap && ( anan || bnan ) ) || ( FT::is_signaling( a ) || FT::is_signaling( b ) ) )
+    if ( ( NaN_trap && ( anan || bnan ) ) || ( B::is_signaling( a ) || B::is_signaling( b ) ) )
     {
         handle_trap( 8 );
         return fccU;
@@ -786,107 +854,93 @@ void Sparc::trace_fregs()
     }
 } //trace_fregs
 
+// a is rs1 and b is rs2. NaN operands and invalid operations are handled per SparcNaN above;
+// everything else is left to the host, which implements IEEE 754 for infinities and signed zeros.
+
 template <typename T> T do_fadd( T a, T b )
 {
-    using FT = Detail::FloatTraits<T>;
-    bool ainf = FT::is_inf(a);
-    bool binf = FT::is_inf(b);
-    if ( ainf && binf )
-    {
-        if ( FT::get_sign( a ) == FT::get_sign( b ) )
-            return a;
-        return FT::get_nan();
-    }
-
-    if ( FT::is_nan( a ) )
-        return a;
-    if ( FT::is_nan( b ) )
-        return b;
-    if ( ainf )
-        return a;
-    if ( binf )
-        return b;
-
+    using B = SparcNaN::Bits<T>;
+    T r;
+    if ( SparcNaN::propagate( a, b, r ) )
+        return r;
+    if ( B::is_inf( a ) && B::is_inf( b ) && ( B::sign( a ) != B::sign( b ) ) )
+        return B::default_nan(); // inf + -inf
     return a + b;
 } //do_fadd
 
 template <typename T> T do_fsub( T a, T b )
 {
-    using FT = Detail::FloatTraits<T>;
-    if ( FT::is_inf( a ) && FT::is_inf( b ) )
-    {
-        if ( FT::get_sign(a) != FT::get_sign( b ) )
-            return a;
-        return FT::get_nan();
-    }
-
-    if ( FT::is_nan( a ) )
-        return a;
-    if ( FT::is_nan( b ) )
-        return b;
-
+    using B = SparcNaN::Bits<T>;
+    T r;
+    if ( SparcNaN::propagate( a, b, r ) )
+        return r;
+    if ( B::is_inf( a ) && B::is_inf( b ) && ( B::sign( a ) == B::sign( b ) ) )
+        return B::default_nan(); // inf - inf
     return a - b;
 } //do_fsub
 
 template <typename T> T do_fmul( T a, T b )
 {
-    using FT = Detail::FloatTraits<T>;
-    if ( FT::is_nan( a ) )
-        return a;
-    if ( FT::is_nan( b ) )
-        return b;
-
-    bool ainf = FT::is_inf( a ), binf = FT::is_inf( b );
-    bool azero = ( (T) 0.0 == a );
-    bool bzero = ( (T) 0.0 == b );
-    bool res_sign = ( FT::get_sign( a ) != FT::get_sign( b ) );
-
-    if ( ( ainf && bzero ) || ( azero && binf ) )
-        return FT::get_nan();
-    if ( ainf || binf )
-        return FT::set_sign( (T) INFINITY, res_sign );
-    if ( azero || bzero )
-        return FT::set_sign( (T) 0.0, res_sign );
-
+    using B = SparcNaN::Bits<T>;
+    T r;
+    if ( SparcNaN::propagate( a, b, r ) )
+        return r;
+    if ( ( B::is_inf( a ) && ( (T) 0.0 == b ) ) || ( ( (T) 0.0 == a ) && B::is_inf( b ) ) )
+        return B::default_nan(); // inf * 0
     return a * b;
 } //do_fmul
 
 template <typename T> T do_fdiv( T a, T b )
 {
-    using FT = Detail::FloatTraits<T>;
-    if ( FT::is_nan( a ) )
-        return a;
-    if ( FT::is_nan( b ) )
-        return b;
-
-    bool ainf = FT::is_inf( a ), binf = FT::is_inf( b );
-    bool azero = ( (T) 0.0 == a );
-    bool bzero = ( (T) 0.0 == b );
-    bool res_sign = ( FT::get_sign( a ) != FT::get_sign( b ) );
-
-    if ( ( ainf && binf ) || ( azero && bzero ) )
-        return FT::get_nan();
-    if ( ainf )
-        return FT::set_sign( (T) INFINITY, res_sign );
-    if  (binf || azero )
-        return FT::set_sign( (T) 0.0, res_sign );
-
+    using B = SparcNaN::Bits<T>;
+    T r;
+    if ( SparcNaN::propagate( a, b, r ) )
+        return r;
+    if ( ( B::is_inf( a ) && B::is_inf( b ) ) || ( ( (T) 0.0 == a ) && ( (T) 0.0 == b ) ) )
+        return B::default_nan(); // inf / inf or 0 / 0
     return a / b;
 } //do_fdiv
 
-int32_t saturate_int32_from_d( double d ) // use double because it can cover the full range of int32_t
-{
-    if ( isnan( d ) )
-        return INT32_MAX; // LEON processors do this
+// fsmuld and fdmulq multiply two operands into a result twice as wide. NaN selection happens
+// in the operands' format so a signaling NaN is still recognized before conversion quiets it.
 
-    d = trunc( d );
-    if ( d > (double) INT32_MAX )
+template <typename Wide, typename T> Wide do_fmul_widen( T a, T b )
+{
+    T r;
+    if ( SparcNaN::propagate( a, b, r ) )
+        return SparcNaN::convert<Wide>( r );
+    return do_fmul( (Wide) a, (Wide) b ); // exact: the wider format holds the full product
+} //do_fmul_widen
+
+static inline float sqrt_of( float a ) { return sqrtf( a ); }
+static inline double sqrt_of( double a ) { return sqrt( a ); }
+static inline quadfp_t sqrt_of( quadfp_t a ) { return sqrtq( a ); }
+
+template <typename T> T do_fsqrt( T a )
+{
+    T r;
+    if ( SparcNaN::propagate( a, r ) )
+        return r;
+    if ( (T) 0.0 > a )
+        return SparcNaN::Bits<T>::default_nan(); // square root of a negative non-zero value or -inf. sqrt( -0 ) is -0
+    return sqrt_of( a );
+} //do_fsqrt
+
+template <typename T> int32_t saturate_int32( T v ) // F[sdq]TOi: round towards 0, ignoring RD in FSR
+{
+    // per Appendix N.7, NaN, infinity, and out of range values produce 2147483647 when the sign bit is 0
+    // and -2147483648 when it's 1
+
+    if ( SparcNaN::Bits<T>::is_nan( v ) )
+        return SparcNaN::Bits<T>::sign( v ) ? INT32_MIN : INT32_MAX;
+
+    if ( v >= (T) 2147483648.0 )
         return INT32_MAX;
-    if ( d < (double) INT32_MIN )
+    if ( v <= (T) -2147483649.0 ) // for float this rounds to -2147483648.0, which also yields INT32_MIN
         return INT32_MIN;
 
-    return (int32_t) d;
-} //saturate_int32_from_d
+    return (int32_t) v; // in range, and the conversion truncates towards 0
+} //saturate_int32
 
 uint64_t Sparc::run()
 {
@@ -1271,9 +1325,9 @@ uint64_t Sparc::run()
                             case 1:    set_freg( rd, get_freg( rs2 ) ); break;                                                 // fmovs
                             case 5:    set_freg( rd, - get_freg( rs2 ) ); break;                                               // fnegs
                             case 9:    set_freg( rd, fabsf( get_freg( rs2 ) ) ); break;                                        // fabss
-                            case 0x29: set_freg( rd, sqrtf( get_freg( rs2 ) ) ); break;                                        // fsqrts
-                            case 0x2a: set_dreg( rd, sqrt( get_dreg( rs2 ) ) ); break;                                         // fsqrtd
-                            case 0x2b: set_qreg( rd, sqrtq( get_qreg( rs2 ) ) ); break;                                        // fsqrtq
+                            case 0x29: set_freg( rd, do_fsqrt( get_freg( rs2 ) ) ); break;                                     // fsqrts
+                            case 0x2a: set_dreg( rd, do_fsqrt( get_dreg( rs2 ) ) ); break;                                     // fsqrtd
+                            case 0x2b: set_qreg( rd, do_fsqrt( get_qreg( rs2 ) ) ); break;                                     // fsqrtq
                             case 0x41: set_freg( rd, do_fadd( get_freg( rs1 ), get_freg( rs2 ) ) ); break;                     // fadds
                             case 0x42: set_dreg( rd, do_fadd( get_dreg( rs1 ), get_dreg( rs2 ) ) ); break;                     // faddd
                             case 0x43: set_qreg( rd, do_fadd( get_qreg( rs1 ), get_qreg( rs2 ) ) ); break;                     // faddq
@@ -1286,20 +1340,20 @@ uint64_t Sparc::run()
                             case 0x4d: set_freg( rd, do_fdiv( get_freg( rs1 ), get_freg( rs2 ) ) ); break;                     // fdivs
                             case 0x4e: set_dreg( rd, do_fdiv( get_dreg( rs1 ), get_dreg( rs2 ) ) ); break;                     // fdivd
                             case 0x4f: set_qreg( rd, do_fdiv( get_qreg( rs1 ), get_qreg( rs2 ) ) ); break;                     // fdivq
-                            case 0x69: set_dreg( rd, do_fmul( (double) fregs[ rs1 ], (double) fregs[ rs2 ] ) ); break;         // fsmuld
-                            case 0x6e: set_qreg( rd, (quadfp_t) get_dreg( rs1 ) * (quadfp_t) get_dreg( rs2 ) ); break;         // fdmulq
+                            case 0x69: set_dreg( rd, do_fmul_widen<double>( get_freg( rs1 ), get_freg( rs2 ) ) ); break;      // fsmuld
+                            case 0x6e: set_qreg( rd, do_fmul_widen<quadfp_t>( get_dreg( rs1 ), get_dreg( rs2 ) ) ); break;    // fdmulq
                             case 0xc4: set_freg( rd, (float) ( * (int32_t *) &fregs[ rs2 ] ) ); break;                         // fitos
-                            case 0xc6: set_freg( rd, (float) get_dreg( rs2 ) ); break;                                         // fdtos
-                            case 0xc7: set_freg( rd, (float) get_qreg( rs2 ) ); break;                                         // fqtos
+                            case 0xc6: set_freg( rd, SparcNaN::convert<float>( get_dreg( rs2 ) ) ); break;                     // fdtos
+                            case 0xc7: set_freg( rd, SparcNaN::convert<float>( get_qreg( rs2 ) ) ); break;                     // fqtos
                             case 0xc8: set_dreg( rd, (double) ( * (int32_t *) &fregs[ rs2 ] ) ); break;                        // fitod
-                            case 0xc9: set_dreg( rd, fregs[ rs2 ] ); break;                                                    // fstod
-                            case 0xcb: set_dreg( rd, (double) get_qreg( rs2 ) ); break;                                        // fqtod
+                            case 0xc9: set_dreg( rd, SparcNaN::convert<double>( get_freg( rs2 ) ) ); break;                    // fstod
+                            case 0xcb: set_dreg( rd, SparcNaN::convert<double>( get_qreg( rs2 ) ) ); break;                    // fqtod
                             case 0xcc: set_qreg( rd, (quadfp_t) ( * (int32_t *) &fregs[ rs2 ] ) ); break;                      // fitoq
-                            case 0xcd: set_qreg( rd, fregs[ rs2 ] ); break;                                                    // fstoq
-                            case 0xce: set_qreg( rd, get_dreg( rs2 ) ); break;                                                 // fdtoq
-                            case 0xd1: * (int32_t *) & fregs[ rd ] = saturate_int32_from_d( fregs[ rs2 ] ); break;             // fstoi  these 3 round towards 0 and ignore RD in FSR
-                            case 0xd2: * (int32_t *) & fregs[ rd ] = saturate_int32_from_d( get_dreg( rs2 ) ); break;          // fdtoi
-                            case 0xd3: * (int32_t *) & fregs[ rd ] = saturate_int32_from_d( (double) get_qreg( rs2 ) ); break; // fqtoi
+                            case 0xcd: set_qreg( rd, SparcNaN::convert<quadfp_t>( get_freg( rs2 ) ) ); break;                  // fstoq
+                            case 0xce: set_qreg( rd, SparcNaN::convert<quadfp_t>( get_dreg( rs2 ) ) ); break;                  // fdtoq
+                            case 0xd1: * (int32_t *) & fregs[ rd ] = saturate_int32( get_freg( rs2 ) ); break;                 // fstoi  these 3 round towards 0 and ignore RD in FSR
+                            case 0xd2: * (int32_t *) & fregs[ rd ] = saturate_int32( get_dreg( rs2 ) ); break;                 // fdtoi
+                            case 0xd3: * (int32_t *) & fregs[ rd ] = saturate_int32( get_qreg( rs2 ) ); break;                 // fqtoi
                             default: unhandled();
                         }
                         trace_fregs();
