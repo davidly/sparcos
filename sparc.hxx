@@ -10,7 +10,7 @@ extern void emulator_invoke_sparc_trap6( Sparc & cpu );                         
 extern const char * emulator_symbol_lookup( uint32_t address, uint32_t & offset );             // returns the best guess for a symbol name and offset for the address
 extern void emulator_hard_termination( Sparc & cpu, const char *pcerr, uint64_t error_value ); // show an error and exit
 
-#if defined(_MSC_VER)
+#if defined(_MSC_VER) || defined(SPARCOS_SOFTFLOAT)
     #include "sparc_quad.hxx"
     #define HAS_QUADFP_PRECISION 1
     #define USE_QUADMATH 0

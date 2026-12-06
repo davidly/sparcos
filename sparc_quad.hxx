@@ -1,6 +1,7 @@
 #pragma once
 
-// The MSVC host has no language type for IEEE binary128.
+// Software IEEE binary128 for hosts without a native language type.
+#include <type_traits>
 #define SOFTFLOAT_FAST_INT64
 extern "C"
 {
@@ -14,7 +15,8 @@ struct quadfp_t
 
     quadfp_t() = default;
     explicit quadfp_t( float128_t bits ) : value( bits ) {}
-    explicit quadfp_t( int32_t n ) : value( i32_to_f128( n ) ) {}
+    template <typename Integer, typename std::enable_if<std::is_integral<Integer>::value && (sizeof(Integer) <= sizeof(int32_t)), int>::type = 0>
+    explicit quadfp_t( Integer n ) : value( i32_to_f128( (int32_t) n ) ) {}
     explicit quadfp_t( float n )
     {
         float32_t bits;

@@ -465,3 +465,10 @@ exception payloads and identity across rethrows, live local values, and exactly
 one destructor per frame in reverse order at depths 0, 3, 12, and 40. Both are
 part of the normal build and regression lists; `tunwind` runs at all five
 optimization levels.
+
+Cross-building SPARCOS for a host ISA without native IEEE binary128 (including
+SPARC v8 and m68000) uses the bundled Berkeley SoftFloat implementation. The
+nested builder selects `SPARCOS_SOFTFLOAT`, compiles the target C objects with
+the correct byte order, and places the required `SoftFloat-LICENSE.txt` beside
+the executable. These builds retain full quad precision rather than substituting
+the host's lower-precision `long double`.
