@@ -838,11 +838,15 @@ void Sparc::trace_fregs()
                 if ( ( 0 == ( r & 3 ) ) )
                 {
                     quadfp_t q = get_qreg( r );
-                    if ( 0.0 != q )
+                    if ( ! ( quadfp_t( 0 ) == q ) )
                     {
                         char buffer[ 128 ];
                         #if USE_QUADMATH
                             quadmath_snprintf( buffer, sizeof( buffer ), "%.30Qe", q );
+                        #elif defined(_MSC_VER)
+                            auto bits = SparcNaN::Bits<quadfp_t>::get( q );
+                            snprintf( buffer, sizeof( buffer ), "0x%016llx%016llx",
+                                      (unsigned long long) bits.hi, (unsigned long long) bits.lo );
                         #else
                             snprintf( buffer, sizeof( buffer ), "%.30Le", q );
                         #endif
@@ -855,7 +859,7 @@ void Sparc::trace_fregs()
 } //trace_fregs
 
 // a is rs1 and b is rs2. NaN operands and invalid operations are handled per SparcNaN above;
-// everything else is left to the host, which implements IEEE 754 for infinities and signed zeros.
+// everything else uses the IEEE 754 arithmetic of the host or the quad-precision backend.
 
 template <typename T> T do_fadd( T a, T b )
 {
