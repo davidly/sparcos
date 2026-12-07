@@ -381,16 +381,13 @@ through that runner as well.
 
 ### Native macOS build and binary128
 
-Use `./mr.sh` to build the host emulator. It selects Homebrew `g++-14` when
-available (override with `CXX=/path/to/g++`), uses the SDK selected by `xcrun`,
-and links libquadmath when the compiler supports binary128. Ensure the host GCC compiler and its libquadmath are installed and `g++-14` is
-on `PATH`.
-For GCC, the script defaults to a macOS 15.0 deployment target to avoid older
-GCC releases inferring invalid version numbers on newer hosts. Override this
-with `MACOSX_DEPLOYMENT_TARGET` if needed.
-Apple's `/usr/bin/g++` is Clang and does not provide binary128 on Apple Silicon;
-its reduced-precision fallback cannot pass `c_tests/tf128.elf`. The guest SPARC
-cross-compiler is separate from this host compiler.
+Use `./mr.sh` to build the host emulator with the default compiler (Apple Clang),
+or select another with `CXX=/path/to/compiler`. It uses the SDK selected by
+`xcrun`. Quad math comes from the bundled SoftFloat (see below), so neither GCC
+nor libquadmath is needed. For GCC, the script defaults to a macOS 15.0
+deployment target to avoid older GCC releases inferring invalid version numbers
+on newer hosts. Override this with `MACOSX_DEPLOYMENT_TARGET` if needed. The
+guest SPARC cross-compiler is separate from this host compiler.
 
 
 ### Cross-built nested emulators
@@ -447,10 +444,8 @@ Use `OUTPUT=/path/to/emulator` to choose another output, or
 interface. Old platform/compiler-specific host launchers have been removed;
 Windows batch files and guest cross-compilation scripts retain their own roles.
 
-On macOS, the default SPARC build prefers versioned Homebrew GCC (starting with
-`g++-14`) for binary128. It preserves the deployment-target workaround for older
-GCC and honors `MACOSX_DEPLOYMENT_TARGET`. On Linux ARM/RISC-V, native binary128
-`long double` needs only libm; other binary128 GCC builds link libquadmath.
+On macOS the deployment-target workaround for older GCC is preserved and
+`MACOSX_DEPLOYMENT_TARGET` is honored.
 
 ### Register windows and C++ exception unwinding
 
@@ -466,9 +461,12 @@ one destructor per frame in reverse order at depths 0, 3, 12, and 40. Both are
 part of the normal build and regression lists; `tunwind` runs at all five
 optimization levels.
 
-Cross-building SPARCOS for a host ISA without native IEEE binary128 (including
-SPARC v8 and m68000) uses the bundled Berkeley SoftFloat implementation. The
-nested builder selects `SPARCOS_SOFTFLOAT`, compiles the target C objects with
-the correct byte order, and places the required `SoftFloat-LICENSE.txt` beside
-the executable. These builds retain full quad precision rather than substituting
-the host's lower-precision `long double`.
+Every SPARCOS build, on every host and compiler, implements SPARC quad (IEEE
+binary128) instructions with the bundled Berkeley SoftFloat in
+`third_party/softfloat`, so quad results are identical and correctly rounded
+everywhere. Host implementations differ: for example, Ubuntu 22.04's libquadmath
+returns `sqrtq(2)` one ulp too large. `mr.bat`/`m.bat` build it with
+`tools/build-softfloat.bat`, `tools/build-host.sh` compiles it for Linux and
+macOS (defining `SPARCOS_SOFTFLOAT`), and the nested builder compiles it for each
+target with that target's byte order and places the required
+`SoftFloat-LICENSE.txt` beside the executable.

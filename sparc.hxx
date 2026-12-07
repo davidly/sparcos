@@ -10,26 +10,13 @@ extern void emulator_invoke_sparc_trap6( Sparc & cpu );                         
 extern const char * emulator_symbol_lookup( uint32_t address, uint32_t & offset );             // returns the best guess for a symbol name and offset for the address
 extern void emulator_hard_termination( Sparc & cpu, const char *pcerr, uint64_t error_value ); // show an error and exit
 
-#if defined(_MSC_VER) || defined(SPARCOS_SOFTFLOAT)
-    #include "sparc_quad.hxx"
-    #define HAS_QUADFP_PRECISION 1
-    #define USE_QUADMATH 0
-#elif defined(__LDBL_MANT_DIG__) && 113 == __LDBL_MANT_DIG__ && 16384 == __LDBL_MAX_EXP__
-    // Linux AArch64 and RISC-V already provide IEEE binary128 long double.
-    typedef long double quadfp_t;
-    #define HAS_QUADFP_PRECISION 1
-    #define USE_QUADMATH 0
-    #define sqrtq sqrtl
-#elif defined(__FLOAT128__) || defined(__SIZEOF_FLOAT128__) || ( defined(__FLT128_MANT_DIG__) && 113 == __FLT128_MANT_DIG__ ) // afaik only g++ on x86/amd64/arm64 support this.
-    typedef __float128 quadfp_t;
-    #define HAS_QUADFP_PRECISION 1
-    #define USE_QUADMATH 1
-    #include <quadmath.h>
-#else // __float128 is NOT supported (e.g., Apple Clang or certain targets). fall back to using long double. MANY THINGS FAIL WITH THIS!
-    #define HAS_QUADFP_PRECISION 0
-    typedef long double quadfp_t;
-    #define sqrtq sqrtl
-#endif
+// SPARC quad (IEEE binary128) math always uses the bundled Berkeley SoftFloat, on every
+// host and compiler, so results are identical and correctly rounded everywhere. Host
+// implementations differ: e.g. Ubuntu 22.04's libquadmath sqrtq( 2 ) is off by one ulp.
+// Builds must compile and link third_party/softfloat (see tools/build-host.sh).
+#include "sparc_quad.hxx"
+#define HAS_QUADFP_PRECISION 1
+#define USE_QUADMATH 0
 
 struct Sparc
 {

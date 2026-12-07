@@ -3,11 +3,9 @@
 // these instuctions don't exist on sparc v7: umul, umulcc, smul, smulcc, udiv, udivcc, sdiv, sdivcc
 // quad floating point: sparc v7 implemented 80-bit fp. sparc v8 implemented 128-bit fp.
 //                      Both were implemented in software (the cpu trapped on these instructions).
-//                      For this emulator, on g++:
-//                          -- __float128 is used and sparc v8 128-bit floating point is emulated
-//                          -- link with -lquadmath and #include <quadmath.h> to enable this
-//                      for msvc and other compilers:
-//                          -- long double is used and results are not consistent/correct. avoid use of "fp q" instructions
+//                      This emulator implements the 128-bit sparc v8 instructions with the bundled
+//                      Berkeley SoftFloat (third_party/softfloat) on every host and compiler, so
+//                      results are correctly rounded and identical everywhere. See sparc.hxx.
 
 #include <stdint.h>
 #include <assert.h>
