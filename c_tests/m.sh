@@ -24,7 +24,7 @@ source "$(dirname -- "$0")/../tools/test-toolchain.sh"
 mkdir -p "bin$optlevel"
 
 # use -mcpu=v7 to generate mulscc instructions for integer multiplication
-"$gcc" -x c++ -O"$optlevel" -mcpu=v8 "$1.c" -o "bin$optlevel/$1.elf" -l:libstdc++.a -static
+"$gcc" -x c++ -O"$optlevel" -mcpu=v8 "$1.c" -o "bin$optlevel/$1.elf" -l:libstdc++.a -latomic -static
 
 # generate s file for reference
 #"$gcc" -x c++ -O"$optlevel" -S -fverbose-asm -mcpu=v8 "$1.c" -o "bin$optlevel/$1.s"

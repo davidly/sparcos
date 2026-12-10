@@ -8,35 +8,35 @@ int fl_cl_test_ld()
 {
     long double d1_1 = 1.1;
     long double d1_8 = 1.8;
-    double d;
+    long double d;
     int32_t x;
 
     d = floorl( d1_1 );
     x = (int32_t) d;
-    printf( "floorl of 1.1: %Lf == %ld\n", d, x );
+    printf( "floorl of 1.1: %Lf == %d\n", d, x );
 
     d = ceill( d1_1 );
     x = (int32_t) d;
-    printf( "ceill of 1.1: %Lf == %ld\n", d, x );
+    printf( "ceill of 1.1: %Lf == %d\n", d, x );
 
     d = floorl( -d1_8 );
     x = (int32_t) d;
-    printf( "floorl of -1.8: %Lf == %ld\n", d, x );
+    printf( "floorl of -1.8: %Lf == %d\n", d, x );
 
     d = ceill( -d1_8 );
     x = (int32_t) d;
-    printf( "ceill of -1.8: %Lf == %ld\n", d, x );
+    printf( "ceill of -1.8: %Lf == %d\n", d, x );
 
     return 0;
 }
 
 extern "C" int main()
 {
-    long double pi = 3.14159265358979323846264338327952884197169399375105820974944592307;
+    long double pi = 3.14159265358979323846264338327952884197169399375105820974944592307L;
 
     char ac[100];
     sprintf( ac, "sprintf double %.20Lf\n", pi );
-    printf( ac );
+    printf( "%s", ac );
 
     printf( "long double from printf: %.20Lf\n", pi );
 
@@ -70,14 +70,14 @@ extern "C" int main()
     printf( "asin of 0.3 is %Lf\n", s );
 
     d = tanhl( 2.2 );
-    printf( "tanh of 2.2 is %Lf\n", s );
-    
+    printf( "tanh of 2.2 is %Lf\n", d );
+
     d = logl( 0.3 );
     printf( "log of 0.3: %Lf\n", d );
 
     d = log10l( 300.0 );
     printf( "log10 of 300: %Lf\n", d );
-    
+
     long double b = 0.2;
     for ( long double a = -0.5; a < 0.5; a += 0.1 )
     {
@@ -109,7 +109,7 @@ extern "C" int main()
 
     printf( "r should be 1.0: %Lf\n", r );
     printf( "  r high point %Lf\n", t );
-    
+
     fl_cl_test_ld();
 
     printf( "test tld completed with great success\n" );

@@ -1,8 +1,10 @@
 #include <stdio.h>
-#include <string.h>
+#include <cstring>
 #include <stdlib.h>
-#include <locale.h>
+#include <string.h>
 #include <wchar.h>
+#include <cwchar>
+#include <locale.h>
 
 char ac[ 4096 ];
 char other[ 4096 ];
@@ -14,7 +16,7 @@ wchar_t wc_zeroes[ 4096 ] = {0};
 
 #define _countof( X ) ( sizeof( X ) / sizeof( X[0] ) )
 
-#if 0 // these are much slower (on newer platforms) but are interesting emulator test cases
+#if 0 // these are much slower but are interesting emulator test cases
 
 #define memcmp fake_memcmp
 #define memcpy fake_memcpy
@@ -23,6 +25,10 @@ wchar_t wc_zeroes[ 4096 ] = {0};
 #define strrchr fake_strrchr
 #define strstr fake_strstr
 #define strlen fake_strlen
+#define wcschr fake_wcschr
+#define wcsrchr fake_wcsrchr
+#define wcsstr fake_wcsstr
+#define wcslen fake_wcslen
 
 int fake_memcmp(const void *s1, const void *s2, size_t n)
 {
@@ -68,6 +74,18 @@ char * fake_strchr(const char *str, int c)
     return NULL;
 }
 
+wchar_t * fake_wcschr(const wchar_t *str, int c)
+{
+    while (*str != 0)
+    {
+        if (*str == c)
+            return (wchar_t *)str;
+        str++;
+    }
+
+    return NULL;
+}
+
 char * fake_strrchr(const char *str, int c)
 {
     const char *last_occurrence = NULL;
@@ -78,6 +96,18 @@ char * fake_strrchr(const char *str, int c)
         str++;
     }
     return (char *)last_occurrence;
+}
+
+wchar_t * fake_wcsrchr(const wchar_t *str, int c)
+{
+    const wchar_t *last_occurrence = NULL;
+    while (*str != 0)
+    {
+        if (*str == c)
+            last_occurrence = str;
+        str++;
+    }
+    return (wchar_t *)last_occurrence;
 }
 
 char * fake_strstr(const char *haystack, const char *needle)
@@ -104,60 +134,6 @@ char * fake_strstr(const char *haystack, const char *needle)
     return NULL;
 }
 
-size_t fake_strlen(const char *str)
-{
-    size_t len = 0;
-
-    while (*str != '\0')
-    {
-        len++;
-        str++;
-    }
-    return len;
-}
-
-#endif
-
-#if 1
-
-#define wcschr fake_wcschr
-#define wcsrchr fake_wcsrchr
-#define wcsstr fake_wcsstr
-#define wcslen fake_wcslen
-#define wcscpy fake_wcscpy
-
-void * fake_wcscpy(wchar_t * dest, const wchar_t * src)
-{
-    wchar_t * d = dest;
-    while ( (*d++ = *src++) != 0 )
-        ;
-    return dest;
-}
-
-wchar_t * fake_wcschr(const wchar_t *str, int c)
-{
-    while (*str != 0)
-    {
-        if (*str == c)
-            return (wchar_t *)str;
-        str++;
-    }
-
-    return NULL;
-}
-
-wchar_t * fake_wcsrchr(const wchar_t *str, int c)
-{
-    const wchar_t *last_occurrence = NULL;
-    while (*str != 0)
-    {
-        if (*str == c)
-            last_occurrence = str;
-        str++;
-    }
-    return (wchar_t *)last_occurrence;
-}
-
 wchar_t * fake_wcsstr(const wchar_t *haystack, const wchar_t *needle)
 {
     if (!*needle)
@@ -180,6 +156,18 @@ wchar_t * fake_wcsstr(const wchar_t *haystack, const wchar_t *needle)
         haystack++;
     }
     return NULL;
+}
+
+size_t fake_strlen(const char *str)
+{
+    size_t len = 0;
+
+    while (*str != '\0')
+    {
+        len++;
+        str++;
+    }
+    return len;
 }
 
 size_t fake_wcslen(const wchar_t *str)
