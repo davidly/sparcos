@@ -23,8 +23,12 @@ source "$(dirname -- "$0")/../tools/test-toolchain.sh"
 
 mkdir -p "bin$optlevel"
 
+# nantst checks NaNs, infinities, and signed zeros, so it needs IEEE behavior even at -Ofast.
+fpflags=(-O"$optlevel")
+if [ "$1" = nantst ] && [ "$optlevel" = fast ]; then fpflags+=(-fno-fast-math); fi
+
 # use -mcpu=v7 to generate mulscc instructions for integer multiplication
-"$gcc" -x c++ -O"$optlevel" -mcpu=v8 "$1.c" -o "bin$optlevel/$1.elf" -l:libstdc++.a -latomic -static
+"$gcc" -x c++ "${fpflags[@]}" -mcpu=v8 "$1.c" -o "bin$optlevel/$1.elf" -l:libstdc++.a -latomic -static
 
 # generate s file for reference
 #"$gcc" -x c++ -O"$optlevel" -S -fverbose-asm -mcpu=v8 "$1.c" -o "bin$optlevel/$1.s"
