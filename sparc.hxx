@@ -304,44 +304,33 @@ private:
         #endif
     } //get_dreg
 
-    static inline void flip_dwords128( uint32_t * pto, uint32_t * pfrom )
+    // SPARC puts the most significant word in the lowest register.
+    // Copy the object representation without aliasing float or SoftFloat
+    // storage through uint32_t pointers (miscompiled by GCC 8 on ARM).
+    static inline void copy_qreg( void * to, const void * from )
     {
-        pto[ 0 ] = pfrom[ 3 ];
-        pto[ 1 ] = pfrom[ 2 ];
-        pto[ 2 ] = pfrom[ 1 ];
-        pto[ 3 ] = pfrom[ 0 ];
-    } //flip_dwords128
+        #ifdef TARGET_BIG_ENDIAN
+            memcpy( to, from, sizeof( quadfp_t ) );
+        #else
+            uint32_t words[ 4 ];
+            memcpy( words, from, sizeof( words ) );
+            const uint32_t reversed[ 4 ] = { words[ 3 ], words[ 2 ], words[ 1 ], words[ 0 ] };
+            memcpy( to, reversed, sizeof( reversed ) );
+        #endif
+    } //copy_qreg
 
     inline void set_qreg( uint32_t fr, quadfp_t q )
     {
         assert( 0 == ( fr & 3 ) );
-
-        #ifdef TARGET_BIG_ENDIAN
-            memcpy( &fregs[ fr ], &q, sizeof( q ) );
-        #else
-            #if HAS_QUADFP_PRECISION
-                flip_dwords128( (uint32_t *) & fregs[ fr ], (uint32_t *) & q );
-            #else
-                memcpy( &fregs[ fr ], &q, sizeof( q ) ); // wrong in many ways
-            #endif
-        #endif
+        copy_qreg( &fregs[ fr ], &q );
     } //set_qreg
-    
+
     inline quadfp_t get_qreg( uint32_t fr )
     {
         assert( 0 == ( fr & 3 ) );
-
-        #ifdef TARGET_BIG_ENDIAN
-            quadfp_t q; memcpy( &q, &fregs[ fr ], sizeof( q ) ); return q;
-        #else
-            #if HAS_QUADFP_PRECISION
-                quadfp_t q;
-                flip_dwords128( (uint32_t *) &q, (uint32_t *) & fregs[ fr ] );
-                return q;
-            #else
-                quadfp_t q; memcpy( &q, &fregs[ fr ], sizeof( q ) ); return q; // wrong in many ways
-            #endif
-        #endif
+        quadfp_t q;
+        copy_qreg( &q, &fregs[ fr ] );
+        return q;
     } //get_qreg
 
     inline uint32_t get_fcc() { return get_bits32( fsr, 10, 2 ); }
