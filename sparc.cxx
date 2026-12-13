@@ -961,6 +961,404 @@ template <typename T> int32_t saturate_int32( T v ) // F[sdq]TOi: round towards 
     return (int32_t) v; // in range, and the conversion truncates towards 0
 } //saturate_int32
 
+#ifdef SPARC_FAST_TIER
+
+/*
+    The fast tier: a compact interpreter loop for the instructions that dominate most apps. It's purely an optimization.
+
+    run() calls run_fast(), which executes instructions until it reaches one it doesn't implement. It then stores its state and
+    returns so run() can execute that one instruction (and report it if it's invalid), after which the fast tier resumes.
+    Only run() handles traps, tracing, ending emulation, and syscalls, so g_State can't change while the fast tier is running.
+
+    It's faster than the main loop for these reasons:
+        * pc, npc, the opcode, and the integer condition codes are locals in host registers instead of members in memory.
+        * Condition codes are kept as the values they're derived from. Few instructions that set them are followed by one
+          that needs more than one or two of them.
+        * One jump through a table selects the instruction, and whether its second operand is a register or an immediate.
+        * Each instruction ends with its own jump to the next one. Host CPUs predict many jumps better than one shared jump.
+
+    Delay slots need no special handling because, as on hardware, ip is the current instruction and nip is the next one.
+    Branches change only what follows nip.
+
+    There is nothing here that isn't also in run(). To add an instruction, implement it there first. Build with
+    -DSPARC_NO_FAST_TIER to check whether the fast tier is responsible for a bug. Debug builds don't use it, so they validate
+    memory references and the stack for every instruction.
+*/
+
+// Guest memory is big-endian and may be unaligned
+
+#ifdef TARGET_BIG_ENDIAN
+    static always_inlined uint8_t guest_endian( uint8_t x ) { return x; }
+    static always_inlined uint16_t guest_endian( uint16_t x ) { return x; }
+    static always_inlined uint32_t guest_endian( uint32_t x ) { return x; }
+#else
+    static always_inlined uint8_t guest_endian( uint8_t x ) { return x; }
+    static always_inlined uint16_t guest_endian( uint16_t x ) { return flip_endian16( x ); }
+    static always_inlined uint32_t guest_endian( uint32_t x ) { return flip_endian32( x ); }
+#endif
+
+template <typename T> static always_inlined T ld( const uint8_t * p ) { T x; memcpy( &x, p, sizeof( x ) ); return guest_endian( x ); }
+template <typename T> static always_inlined void st( uint8_t * p, T x ) { x = guest_endian( x ); memcpy( p, &x, sizeof( x ) ); }
+
+// Executes instructions starting at npc, and returns how many. On return run() must execute the next instruction. If it's in
+// a delay slot then delay is set to 1, pc is its address, and npc is the branch target. Otherwise, npc is its address.
+
+uint64_t Sparc::run_fast( uint32_t & delay )
+{
+    #define SAME4( label ) label, label, label, label
+    #define SAME8( label ) SAME4( label ), SAME4( label )
+    #define SAME16( label ) SAME8( label ), SAME8( label )
+
+    // Indexed by op then op3. Format 2 instructions have op2 in the high 3 bits of op3's position and data in the rest.
+    // s is the suffix of labels for the form of an instruction: _r if the second operand is a register or _i if it's an immediate.
+
+    #define JUMPS( s ) \
+        /* op 0 */      SAME16( &&slow ), SAME8( &&bicc ), SAME8( &&slow ), SAME8( &&sethi ), SAME8( &&slow ), SAME8( &&fbfcc ), SAME8( &&slow ), \
+        /* op 1 */      SAME16( &&call ), SAME16( &&call ), SAME16( &&call ), SAME16( &&call ), \
+        /* op 2, 0 */   &&add##s, &&and##s, &&or##s, &&xor##s, &&sub##s, &&andn##s, &&orn##s, &&xnor##s, \
+        /* 8 */         &&addx##s, &&slow, &&umul##s, &&smul##s, &&subx##s, &&slow, &&udiv##s, &&sdiv##s, \
+        /* 0x10 */      &&addcc##s, &&andcc##s, &&orcc##s, &&xorcc##s, &&subcc##s, &&andncc##s, &&orncc##s, &&xnorcc##s, \
+        /* 0x18 */      &&addxcc##s, &&slow, &&slow, &&slow, &&subxcc##s, &&slow, &&slow, &&slow, \
+        /* 0x20 */      SAME4( &&slow ), &&mulscc##s, &&sll##s, &&srl##s, &&sra##s, \
+        /* 0x28 */      &&rdy, &&slow, &&slow, &&slow, SAME4( &&slow ), \
+        /* 0x30 */      &&wry##s, &&slow, &&slow, &&slow, &&fpop1, &&fpop2, &&slow, &&slow, \
+        /* 0x38 */      &&jmpl##s, &&slow, &&slow, &&slow, &&save##s, &&restore##s, &&slow, &&slow, \
+        /* op 3, 0 */   &&ld##s, &&ldub##s, &&lduh##s, &&ldd##s, &&st##s, &&stb##s, &&sth##s, &&std##s, \
+        /* 8 */         &&slow, &&ldsb##s, &&ldsh##s, &&slow, &&slow, &&ldstub##s, &&slow, &&swap##s, \
+        /* 0x10 */      SAME16( &&slow ), \
+        /* 0x20 */      &&ldf##s, &&slow, &&slow, &&lddf##s, &&stf##s, &&slow, &&slow, &&stdf##s, SAME8( &&slow ), \
+        /* 0x30 */      SAME16( &&slow )
+
+    static const void * const jumps[ 512 ] = { JUMPS( _r ), JUMPS( _i ) };
+
+    // Bicc is indexed by the annul bit then cond
+
+    static const void * const bicc_jumps[ 32 ] =
+    {
+        &&bn, &&be, &&ble, &&bl, &&bleu, &&bcs, &&bneg, &&bvs, &&ba, &&bne, &&bg, &&bge, &&bgu, &&bcc, &&bpos, &&bvc,
+        &&bn_a, &&be_a, &&ble_a, &&bl_a, &&bleu_a, &&bcs_a, &&bneg_a, &&bvs_a, &&ba_a, &&bne_a, &&bg_a, &&bge_a, &&bgu_a, &&bcc_a, &&bpos_a, &&bvc_a,
+    };
+
+    // For each FBfcc cond, the bits 1 << fcc for which it branches. This must match check_fcondition()
+
+    const uint8_t E = 1 << fccE, L = 1 << fccL, G = 1 << fccG, U = 1 << fccU;
+    static const uint8_t fcc_masks[ 16 ] = { 0, L | G | U, L | G, L | U, L, G | U, G, U, E | L | G | U, E, E | U, E | G, E | G | U, E | L, E | L | U, E | L | G };
+
+    uint8_t * const m = membase;
+    const uint8_t * ip = m + npc;   // the current instruction
+    const uint8_t * nip = ip + 4;   // the next instruction
+    uint64_t count = 0;             // instructions started
+    uint32_t op;                    // the opcode at ip
+    uint32_t a, b;                  // operands
+    uint32_t x;                     // scratch, and the result for instructions that set condition codes
+
+    // Z is set if cc is 0. N is the high bit of cc, and V is the high bit of cc_v. C is cc_c, and always 0 or 1.
+
+    uint32_t cc = flag_z() ? 0 : flag_n() ? 0x80000000 : 1;
+    uint32_t cc_v = flag_v() ? 0x80000000 : 0;
+    uint32_t cc_c = flag_c();
+
+    #define DISPATCH { op = ld<uint32_t>( ip ); count++; goto *jumps[ ( ( op >> 5 ) & 0x100 ) | ( ( op >> 24 ) & 0xc0 ) | ( ( op >> 19 ) & 0x3f ) ]; }
+    #define NEXT { ip = nip; nip += 4; DISPATCH }
+    #define RD ( ( op >> 25 ) & 0x1f )
+    #define RS1 ( ( op >> 14 ) & 0x1f )
+    #define RS2 ( op & 0x1f )
+    #define SIMM13 ( (uint32_t) ( (int32_t) ( op << 19 ) >> 19 ) )
+    #define GUEST( p ) ( (uint32_t) ( ( p ) - m ) )
+
+    // Restoring g0 after writing a register is faster than checking whether rd is g0
+
+    #define SET( reg, val ) { uint32_t set_val = ( val ); regs[ reg ] = set_val; regs[ 0 ] = 0; }
+
+    // Defines both forms of an instruction
+
+    #define OP( name, ... ) \
+        name##_r: { a = regs[ RS1 ]; b = regs[ RS2 ]; __VA_ARGS__ } NEXT \
+        name##_i: { a = regs[ RS1 ]; b = SIMM13; __VA_ARGS__ } NEXT
+
+    // Defines both forms of a bitwise instruction, with and without setting condition codes
+
+    #define BITWISE( name, expression ) \
+        OP( name, SET( RD, expression ) ) \
+        OP( name##cc, x = ( expression ); cc = x; cc_v = 0; cc_c = 0; SET( RD, x ) )
+
+    #define ADD_OVERFLOW ( ~( a ^ b ) & ( a ^ x ) )
+    #define SUB_OVERFLOW ( ( a ^ b ) & ( a ^ x ) )
+
+    DISPATCH
+
+    OP( add, SET( RD, a + b ) )
+    OP( sub, SET( RD, a - b ) )
+    OP( addx, SET( RD, a + b + cc_c ) )
+    OP( subx, SET( RD, a - b - cc_c ) )
+    OP( addcc, x = a + b; cc = x; cc_c = ( x < a ); cc_v = ADD_OVERFLOW; SET( RD, x ) )
+    OP( subcc, x = a - b; cc = x; cc_c = ( a < b ); cc_v = SUB_OVERFLOW; SET( RD, x ) )
+    OP( addxcc, uint64_t wide = (uint64_t) a + b + cc_c; x = (uint32_t) wide; cc = x; cc_c = (uint32_t) ( wide >> 32 ); cc_v = ADD_OVERFLOW; SET( RD, x ) )
+    OP( subxcc, uint64_t wide = (uint64_t) a - b - cc_c; x = (uint32_t) wide; cc = x; cc_c = (uint32_t) ( wide >> 63 ); cc_v = SUB_OVERFLOW; SET( RD, x ) )
+
+    BITWISE( and, a & b )
+    BITWISE( or, a | b )
+    BITWISE( xor, a ^ b )
+    BITWISE( andn, a & ~b )
+    BITWISE( orn, a | ~b )
+    BITWISE( xnor, ~( a ^ b ) )
+
+    OP( sll, SET( RD, a << ( b & 0x1f ) ) )
+    OP( srl, SET( RD, a >> ( b & 0x1f ) ) )
+    OP( sra, SET( RD, (uint32_t) ( (int32_t) a >> ( b & 0x1f ) ) ) )
+
+    OP( umul, uint64_t wide = (uint64_t) a * b; y = (uint32_t) ( wide >> 32 ); SET( RD, (uint32_t) wide ) )
+    OP( smul, uint64_t wide = (uint64_t) ( (int64_t) (int32_t) a * (int32_t) b ); y = (uint32_t) ( wide >> 32 ); SET( RD, (uint32_t) wide ) )
+
+    // The dividend is 64 bits, with y the high half. Leave most that don't fit in 32 bits, and all overflows, to run()
+
+    OP( udiv, if ( 0 == b || 0 != y ) goto slow; SET( RD, a / b ) )
+    OP( sdiv, if ( 0 == b || UINT32_MAX == b || y != (uint32_t) ( (int32_t) a >> 31 ) ) goto slow; SET( RD, (uint32_t) ( (int32_t) a / (int32_t) b ) ) )
+
+    OP( mulscc,
+        uint32_t low_bit = a << 31;
+        a = ( a >> 1 ) | ( ( cc ^ cc_v ) & 0x80000000 );
+        if ( 0 == ( y & 1 ) )
+            b = 0;
+        y = ( y >> 1 ) | low_bit;
+        x = a + b;
+        cc = x;
+        cc_c = ( x < a );
+        cc_v = ADD_OVERFLOW;
+        SET( RD, x ) )
+
+    rdy:
+        if ( 0 != RS1 ) // stbar
+            goto slow;
+        SET( RD, y )
+        NEXT
+
+    OP( wry, if ( 0 != RD ) goto slow; y = a ^ b; )
+
+    sethi:
+        SET( RD, op << 10 )
+        NEXT
+
+    // Loads and stores. 8-byte forms use an even and odd register, and ignore the low bit of rd
+
+    #define ADDRESS ( m + (uint32_t) ( a + b ) )
+    #define EVEN ( RD & 0x1e )
+
+    OP( ld, SET( RD, ld<uint32_t>( ADDRESS ) ) )
+    OP( ldub, SET( RD, * ADDRESS ) )
+    OP( lduh, SET( RD, ld<uint16_t>( ADDRESS ) ) )
+    OP( ldsb, SET( RD, (uint32_t) (int32_t) (int8_t) * ADDRESS ) )
+    OP( ldsh, SET( RD, (uint32_t) (int32_t) (int16_t) ld<uint16_t>( ADDRESS ) ) )
+    OP( ldd, const uint8_t * p = ADDRESS; regs[ EVEN + 1 ] = ld<uint32_t>( p + 4 ); SET( EVEN, ld<uint32_t>( p ) ) )
+    OP( st, st<uint32_t>( ADDRESS, regs[ RD ] ); )
+    OP( stb, * ADDRESS = (uint8_t) regs[ RD ]; )
+    OP( sth, st<uint16_t>( ADDRESS, (uint16_t) regs[ RD ] ); )
+    OP( std, uint8_t * p = ADDRESS; st<uint32_t>( p, regs[ EVEN ] ); st<uint32_t>( p + 4, regs[ EVEN + 1 ] ); )
+    OP( ldstub, uint8_t * p = ADDRESS; SET( RD, * p ) * p = 0xff; )
+    OP( swap, uint8_t * p = ADDRESS; x = ld<uint32_t>( p ); st<uint32_t>( p, regs[ RD ] ); SET( RD, x ) )
+
+    // Copy floating-point values as integers so hosts can't change NaNs
+
+    #define COPY_TO_FREG( reg, val ) { uint32_t bits = ( val ); memcpy( & fregs[ reg ], & bits, sizeof( bits ) ); }
+    #define COPY_FROM_FREG( reg ) memcpy( & x, & fregs[ reg ], sizeof( x ) )
+
+    OP( ldf, COPY_TO_FREG( RD, ld<uint32_t>( ADDRESS ) ) )
+    OP( lddf, const uint8_t * p = ADDRESS; COPY_TO_FREG( EVEN, ld<uint32_t>( p ) ) COPY_TO_FREG( EVEN + 1, ld<uint32_t>( p + 4 ) ) )
+    OP( stf, COPY_FROM_FREG( RD ); st<uint32_t>( ADDRESS, x ); )
+    OP( stdf, uint8_t * p = ADDRESS; COPY_FROM_FREG( EVEN ); st<uint32_t>( p, x ); COPY_FROM_FREG( EVEN + 1 ); st<uint32_t>( p + 4, x ); )
+
+    // Branches. disp22 is shifted left 10 to remove other fields, then right 8 because it's a count of instructions
+
+    #define DISP22 ( (int32_t) ( op << 10 ) >> 8 )
+    #define JUMP( target ) { const uint8_t * t = ( target ); ip = nip; nip = t; DISPATCH }  // the delay slot then the target
+    #define ANNUL { ip = nip + 4; nip = ip + 4; DISPATCH }                                  // skip the delay slot
+    #define BRANCH( name, condition ) \
+        name: if ( condition ) JUMP( ip + DISP22 ) NEXT \
+        name##_a: if ( condition ) JUMP( ip + DISP22 ) ANNUL
+
+    #define LESS ( (int32_t) ( cc ^ cc_v ) < 0 )
+
+    bicc:
+        goto *bicc_jumps[ ( op >> 25 ) & 0x1f ];
+
+    BRANCH( be, 0 == cc )
+    BRANCH( bne, 0 != cc )
+    BRANCH( bl, LESS )
+    BRANCH( bge, !LESS )
+    BRANCH( ble, ( 0 == cc ) || LESS )
+    BRANCH( bg, ( 0 != cc ) && !LESS )
+    BRANCH( bcs, 0 != cc_c )
+    BRANCH( bcc, 0 == cc_c )
+    BRANCH( bleu, ( 0 != cc_c ) || ( 0 == cc ) )
+    BRANCH( bgu, ( 0 == cc_c ) && ( 0 != cc ) )
+    BRANCH( bneg, (int32_t) cc < 0 )
+    BRANCH( bpos, (int32_t) cc >= 0 )
+    BRANCH( bvs, (int32_t) cc_v < 0 )
+    BRANCH( bvc, (int32_t) cc_v >= 0 )
+
+    bn: NEXT
+    bn_a: ANNUL
+    ba: JUMP( ip + DISP22 )
+
+    ba_a: // "branch always" is the only taken branch that annuls its delay slot
+        ip += DISP22;
+        nip = ip + 4;
+        DISPATCH
+
+    fbfcc:
+        x = ( op >> 25 ) & 0x1f;
+        if ( 0x18 == x )
+            goto ba_a;
+        if ( ( fcc_masks[ x & 0xf ] >> get_fcc() ) & 1 )
+            JUMP( ip + DISP22 )
+        if ( x & 0x10 )
+            ANNUL
+        NEXT
+
+    call:
+        x = GUEST( ip );
+        regs[ 15 ] = x; // 15 is o7
+        JUMP( m + (uint32_t) ( x + ( op << 2 ) ) )
+
+    jmpl_r:
+        b = regs[ RS2 ];
+        goto jmpl;
+    jmpl_i:
+        b = SIMM13;
+    jmpl:
+        a = regs[ RS1 ];
+        SET( RD, GUEST( ip ) )
+        JUMP( ADDRESS )
+
+    // Window overflow and underflow traps are left to run()
+
+    #define SWITCH_WINDOW( next_cwp ) \
+        x = next_cwp( get_cwp() ); \
+        if ( get_bit32( wim, x ) ) \
+            goto slow; \
+        set_cwp( x ); \
+        SET( RD, a + b )
+
+    OP( save, SWITCH_WINDOW( next_save_cwp ) )
+    OP( restore, SWITCH_WINDOW( next_restore_cwp ) )
+
+    // Floating point other than quad. If the result is a NaN, leave it to run() to create the NaN that SPARC does
+
+    #define MATH( get, set, type, expression ) \
+        { \
+            type f1 = get( RS1 ), f2 = get( RS2 ); \
+            type result = ( expression ); \
+            if ( SparcNaN::Bits<type>::is_nan( result ) ) \
+                goto slow; \
+            set( RD, result ); \
+            NEXT \
+        }
+    #define CONVERT( get, from, set, to ) \
+        { \
+            from val = get( RS2 ); \
+            if ( SparcNaN::Bits<from>::is_nan( val ) ) \
+                goto slow; \
+            set( RD, (to) val ); \
+            NEXT \
+        }
+    #define COMPARE( get, type ) \
+        { \
+            type f1 = get( RS1 ), f2 = get( RS2 ); \
+            if ( SparcNaN::Bits<type>::is_nan( f1 ) || SparcNaN::Bits<type>::is_nan( f2 ) ) \
+                goto slow; \
+            set_fcc( ( f1 == f2 ) ? fccE : ( f1 < f2 ) ? fccL : fccG ); \
+            NEXT \
+        }
+
+    fpop1:
+        switch ( ( op >> 5 ) & 0x1ff )
+        {
+            case 1:    COPY_FROM_FREG( RS2 ); COPY_TO_FREG( RD, x ) NEXT                                // fmovs
+            case 5:    COPY_FROM_FREG( RS2 ); COPY_TO_FREG( RD, x ^ 0x80000000 ) NEXT                   // fnegs
+            case 9:    COPY_FROM_FREG( RS2 ); COPY_TO_FREG( RD, x & 0x7fffffff ) NEXT                   // fabss
+            case 0x29: MATH( get_freg, set_freg, float, ( (void) f1, sqrtf( f2 ) ) )                    // fsqrts
+            case 0x2a: MATH( get_dreg, set_dreg, double, ( (void) f1, sqrt( f2 ) ) )                    // fsqrtd
+            case 0x41: MATH( get_freg, set_freg, float, f1 + f2 )                                       // fadds
+            case 0x42: MATH( get_dreg, set_dreg, double, f1 + f2 )                                      // faddd
+            case 0x45: MATH( get_freg, set_freg, float, f1 - f2 )                                       // fsubs
+            case 0x46: MATH( get_dreg, set_dreg, double, f1 - f2 )                                      // fsubd
+            case 0x49: MATH( get_freg, set_freg, float, f1 * f2 )                                       // fmuls
+            case 0x4a: MATH( get_dreg, set_dreg, double, f1 * f2 )                                      // fmuld
+            case 0x4d: MATH( get_freg, set_freg, float, f1 / f2 )                                       // fdivs
+            case 0x4e: MATH( get_dreg, set_dreg, double, f1 / f2 )                                      // fdivd
+            case 0x69: MATH( get_freg, set_dreg, double, f1 * f2 )                                      // fsmuld
+            case 0xc4: COPY_FROM_FREG( RS2 ); set_freg( RD, (float) (int32_t) x ); NEXT                 // fitos
+            case 0xc8: COPY_FROM_FREG( RS2 ); set_dreg( RD, (double) (int32_t) x ); NEXT                // fitod
+            case 0xc6: CONVERT( get_dreg, double, set_freg, float )                                     // fdtos
+            case 0xc9: CONVERT( get_freg, float, set_dreg, double )                                     // fstod
+            case 0xd1: COPY_TO_FREG( RD, (uint32_t) saturate_int32( get_freg( RS2 ) ) ) NEXT            // fstoi
+            case 0xd2: COPY_TO_FREG( RD, (uint32_t) saturate_int32( get_dreg( RS2 ) ) ) NEXT            // fdtoi
+            default:   goto slow;
+        }
+
+    fpop2:
+        switch ( ( op >> 5 ) & 0x1ff )
+        {
+            case 0x51: // fcmps
+            case 0x55: // fcmpes
+                COMPARE( get_freg, float )
+            case 0x52: // fcmpd
+            case 0x56: // fcmped
+                COMPARE( get_dreg, double )
+            default:
+                goto slow;
+        }
+
+    slow:
+        psr &= ~ ( 0xf << 20 );
+        psr |= ( cc & 0x80000000 ) >> 8;             // N is bit 23
+        psr |= (uint32_t) ( 0 == cc ) << 22;         // Z
+        psr |= ( cc_v & 0x80000000 ) >> 10;          // V is bit 21
+        psr |= cc_c << 20;                           // C
+
+        if ( nip == ip + 4 )
+            npc = GUEST( ip );
+        else
+        {
+            pc = GUEST( ip );
+            npc = GUEST( nip );
+            delay = 1;
+        }
+        return count - 1;
+
+    #undef SAME4
+    #undef SAME8
+    #undef SAME16
+    #undef JUMPS
+    #undef DISPATCH
+    #undef NEXT
+    #undef RD
+    #undef RS1
+    #undef RS2
+    #undef SIMM13
+    #undef GUEST
+    #undef SET
+    #undef OP
+    #undef BITWISE
+    #undef ADD_OVERFLOW
+    #undef SUB_OVERFLOW
+    #undef ADDRESS
+    #undef EVEN
+    #undef COPY_TO_FREG
+    #undef COPY_FROM_FREG
+    #undef DISP22
+    #undef JUMP
+    #undef ANNUL
+    #undef BRANCH
+    #undef LESS
+    #undef SWITCH_WINDOW
+    #undef MATH
+    #undef CONVERT
+    #undef COMPARE
+} //run_fast
+
+#endif // SPARC_FAST_TIER
+
 uint64_t Sparc::run()
 {
     tracer.Trace( "code at pc %x:\n", pc );
@@ -986,6 +1384,14 @@ uint64_t Sparc::run()
                 emulator_hard_termination( *this, "g0 isn't zero:", Sparc_reg( 0 ) );
             if ( 0 != ( pc & 3 ) ) // to avoid alignment faults
                 emulator_hard_termination( *this, "the pc isn't 4-byte aligned:", pc );
+        #endif
+
+        #ifdef SPARC_FAST_TIER
+            if ( ( 0 == g_State ) && ( 1 != delay_instruction ) )
+            {
+                delay_instruction = 0;
+                cycles += run_fast( delay_instruction );
+            }
         #endif
 
         if ( 1 == delay_instruction )   // 1 means the delay slot instruction is being executed, so don't move pc or npc
@@ -1030,15 +1436,16 @@ uint64_t Sparc::run()
                     if ( branch )
                     {
                         int32_t disp22 = sign_extend( imm22, 21 );
-                        npc = pc + ( (uint32_t) disp22 << 2 );
+                        uint32_t target = pc + ( (uint32_t) disp22 << 2 );
                         if ( ! ( ( 8 == cond ) && a ) ) // delay slot instructions always executed unless it's BA (branch always) and annulled
                         {
                             delay_instruction = 1;
-                            pc += 4;
+                            pc = npc; // the delay slot. If this branch is itself in a delay slot then this is the target of the prior branch
                         }
+                        npc = target;
                     }
                     else if ( a )
-                        npc = pc + 8; // skip the annulled delay slot instruction
+                        npc += 4; // skip the annulled delay slot instruction
                     break;
                 }
                 case 4: // sethi
@@ -1057,9 +1464,10 @@ uint64_t Sparc::run()
         {
             int32_t disp30 = sign_extend( opcode, 29 );
             Sparc_reg( 15 ) = pc; // 15 is o7
-            npc = pc + 4 * disp30; // where to branch after the delay slot instruction
+            uint32_t target = pc + ( (uint32_t) disp30 << 2 ); // where to branch after the delay slot instruction
             delay_instruction = 1;
-            pc += 4; // point to the delay instruction
+            pc = npc; // point to the delay instruction
+            npc = target;
         }
         else // format 3: op=2/3. remaining instructions
         {
@@ -1396,11 +1804,11 @@ uint64_t Sparc::run()
                     }
                     case 0x38: // jmpl
                     {
-                        npc = val1 + val2; // jump to here after executing instruction in the delay slot
                         if ( 0 != rd )
                             Sparc_reg( rd ) = pc;
                         delay_instruction = 1;
-                        pc += 4;
+                        pc = npc; // the delay slot
+                        npc = val1 + val2; // jump to here after executing instruction in the delay slot
                         break;
                     }
                     case 0x3a: // tcc
@@ -1463,8 +1871,9 @@ uint64_t Sparc::run()
                     }
                     case 3: // ldd
                     {
+                        rd &= 0x1e; // 8-byte loads and stores use an even and odd register, and ignore the low bit of rd
                         if ( 0 != rd )
-                            Sparc_reg( rd ) = getui32(  address );
+                            Sparc_reg( rd ) = getui32( address );
                         Sparc_reg( rd + 1 ) = getui32( address + 4 );
                         break;
                     }
@@ -1485,6 +1894,7 @@ uint64_t Sparc::run()
                     }
                     case 7: // std
                     {
+                        rd &= 0x1e;
                         setui32( address, Sparc_reg( rd ) );
                         setui32( address + 4, Sparc_reg( rd + 1 ) );
                         break;
@@ -1529,6 +1939,7 @@ uint64_t Sparc::run()
                     }
                     case 0x23: // lddf
                     {
+                        rd &= 0x1e;
                         fregs[ rd ] = getfloat( address );
                         fregs[ rd + 1 ] = getfloat( address + 4 );
                         trace_fregs();
@@ -1546,6 +1957,7 @@ uint64_t Sparc::run()
                     }
                     case 0x27: // stdf
                     {
+                        rd &= 0x1e;
                         setfloat( address, fregs[ rd ] );
                         setfloat( address + 4, fregs[ rd + 1 ] );
                         break;

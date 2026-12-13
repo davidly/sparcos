@@ -18,6 +18,13 @@ extern void emulator_hard_termination( Sparc & cpu, const char *pcerr, uint64_t 
 #define HAS_QUADFP_PRECISION 1
 #define USE_QUADMATH 0
 
+// The fast tier is a second instruction loop for common instructions. See run_fast() in sparc.cxx.
+// It jumps to addresses of labels, which MSVC doesn't support. Define SPARC_NO_FAST_TIER to turn it off.
+
+#if defined( NDEBUG ) && defined( __GNUC__ ) && !defined( SPARC_NO_FAST_TIER )
+    #define SPARC_FAST_TIER 1
+#endif
+
 struct Sparc
 {
     bool trace_instructions( bool trace );         // enable/disable tracing each instruction
@@ -142,14 +149,23 @@ struct Sparc
 
     inline void set_cwp( uint32_t x )
     {
-        assert( x < 32 );
-        psr &= ~ 0x1f;
-        psr |= x;
+        assert( x < NWINDOWS );
+        uint32_t old = get_cwp();
+        if ( old == x )
+            return;
+
+        // a window's outputs are the inputs of the window below it
+
+        memcpy( & windows[ old * 16 ], & regs[ 16 ], 16 * sizeof( uint32_t ) );
+        memcpy( & windows[ next_save_cwp( old ) * 16 + 8 ], & regs[ 8 ], 8 * sizeof( uint32_t ) );
+        memcpy( & regs[ 16 ], & windows[ x * 16 ], 16 * sizeof( uint32_t ) );
+        memcpy( & regs[ 8 ], & windows[ next_save_cwp( x ) * 16 + 8 ], 8 * sizeof( uint32_t ) );
+        psr = ( psr & ~ 0x1f ) | x;
     } //set_cwp
 
-    uint32_t gregs[ 8 ];                           // global registers g0 - g7
+    uint32_t regs[ 32 ];                           // the current window's registers: 8 each of global, output, local, and input
     const static uint32_t NWINDOWS = 8;            // 3..32. 8 is typical for SPARC V8 implementations. 3 for test coverage. 32 for performance.
-    uint32_t regs[ NWINDOWS * 16 ];                // 16 32-bit registers per window
+    uint32_t windows[ NWINDOWS * 16 ];             // 8 local then 8 input registers per window. Stale for registers now in regs
     uint32_t psr;                                  // processor state register. includes 5 bits for cwp
     uint32_t wim;                                  // window invalid mask
     uint32_t tbr;                                  // trap base register. initialized to 0
@@ -164,22 +180,10 @@ struct Sparc
     inline uint32_t & Sparc_wim() { return wim; }
     inline uint32_t & Sparc_tbr() { return tbr; }
 
-    uint32_t & Sparc_reg( uint32_t r )
+    uint32_t & Sparc_reg( uint32_t reg )
     {
-        assert( r < 32 ); // 8 each of global, output, local, and input
-        if ( r < 8 ) // global. use of g0 is very common
-            return gregs[ r ];
-
-        uint32_t cwp = get_cwp();
-        if ( r < 16 ) // output. below cwp
-        {
-            if ( cwp > 0 )
-                return regs[ ( ( cwp - 1 ) << 4 ) + r ];
-
-            return regs[ ( ( NWINDOWS - 1 ) << 4 ) + r ];
-        }
-
-        return regs[ ( cwp << 4 ) + r - 16 ]; // local or in for cwp
+        assert( reg < 32 ); // 8 each of global, output, local, and input
+        return regs[ reg ];
     } //Sparc_reg
 
     // ABI spill slots are guest memory, including when read by a stack unwinder.
@@ -348,6 +352,10 @@ private:
         fsr &= ~ ( 3 << 10 );
         fsr |= ( fcc << 10 );
     } //set_fcc
+
+#ifdef SPARC_FAST_TIER
+    uint64_t run_fast( uint32_t & delay );
+#endif
 
     void handle_trap( uint32_t trap );
     template < typename T > uint32_t compare_floating( T a, T b, bool NaN_trap = false );
