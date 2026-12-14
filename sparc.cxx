@@ -858,12 +858,11 @@ void Sparc::trace_fregs()
                         char buffer[ 128 ];
                         #if USE_QUADMATH
                             quadmath_snprintf( buffer, sizeof( buffer ), "%.30Qe", q );
-                        #elif defined(_MSC_VER)
-                            auto bits = SparcNaN::Bits<quadfp_t>::get( q );
-                            snprintf( buffer, sizeof( buffer ), "0x%016llx%016llx",
-                                      (unsigned long long) bits.hi, (unsigned long long) bits.lo );
                         #else
-                            snprintf( buffer, sizeof( buffer ), "%.30Le", q );
+                            // quadfp_t is SoftFloat binary128, not long double: show its bits and nearest double.
+                            auto bits = SparcNaN::Bits<quadfp_t>::get( q );
+                            snprintf( buffer, sizeof( buffer ), "0x%016llx%016llx (~%.17g)",
+                                      (unsigned long long) bits.hi, (unsigned long long) bits.lo, (double) q );
                         #endif
                         tracer.Trace( "qreg[%u] = %s\n", r, buffer );
                     }
