@@ -178,6 +178,16 @@
               "special": false
             }
           ]
+        },
+        {
+          "id": "unit",
+          "segments": [
+            {
+              "kind": "unittest",
+              "directory": "tests",
+              "parallel": true
+            }
+          ]
         }
       ],
       "outputs": [
@@ -198,6 +208,13 @@
             "fortran"
           ],
           "whitespace": "all"
+        },
+        {
+          "path": "tests/unit_tests.txt",
+          "suites": [
+            "unit"
+          ],
+          "compare": false
         }
       ],
       "nested": "c_tests/sparcos.elf",
