@@ -30,11 +30,11 @@ class FastTierTests(unittest.TestCase):
                                          '-I' + str(softfloat / 'source/8086-SSE'), '-c', source, '-o', output])
             return output
 
-        with concurrent.futures.ThreadPoolExecutor(max_workers=os.cpu_count()) as pool:
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, int(os.environ.get('EMULATOR_TEST_JOBS', str(os.cpu_count() or 1))))) as pool:
             return list(pool.map(build, sources))
 
     def test_random_programs(self):
-        compiler = shlex.split(os.environ.get('CXX', '')) or [shutil.which('g++') or shutil.which('clang++') or '']
+        compiler = shlex.split(os.environ.get('CXX', '')) or [shutil.which('clang++') or shutil.which('g++') or '']
         if not compiler[0]:
             self.skipTest('A native GNU-compatible C++ compiler is required')
         with tempfile.TemporaryDirectory(prefix='fast-tier-') as temp:
@@ -42,10 +42,14 @@ class FastTierTests(unittest.TestCase):
             programs = temp / 'programs.bin'
             objects = self.build_softfloat(compiler, temp)
             builds = {'fast': [], 'slow': ['-DSPARC_NO_FAST_TIER']}
-            for name, flags in builds.items():
+            def build(item):
+                name, flags = item
                 self.run_command(compiler + ['-std=c++17', '-w', '-O2', '-DNDEBUG', '-DSPARCOS', '-DSPARCOS_SOFTFLOAT',
                                              '-fsigned-char', '-I' + str(ROOT)] + flags +
                                  [ROOT / 'tests/fast_tier_fuzz.cxx'] + objects + ['-o', temp / name])
+            workers = min(2, int(os.environ.get('EMULATOR_TEST_JOBS', str(os.cpu_count() or 1))))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
+                list(pool.map(build, builds.items()))
             self.run_command([temp / 'fast', 'dump', programs, COUNT, SEED])
             fast, slow = (self.run_command([temp / name, 'play', programs]).splitlines() for name in builds)
             self.assertEqual(len(slow), COUNT, slow[-1:])
