@@ -471,7 +471,7 @@ For x32 tests use `--variant x32os`; as an outer host, `--outer x32os` selects
 Both launchers work from any current directory and write the named emulator in
 the checkout. Linux links statically by default; use `STATIC=0` for dynamic
 linking. macOS uses the selected SDK and normal system linking. The shared
-`tools/build-host.sh` contains the platform and compiler selection.
+`tools/build-host.py` contains the platform and compiler selection. The shell and batch launchers require Python 3.
 
 Set `CXX` to a compiler executable (for example `CXX=clang++ ./mr.sh`).
 `CPPFLAGS`, `CXXFLAGS`, `LDFLAGS`, and `LDLIBS` accept whitespace-separated
@@ -502,8 +502,8 @@ Every SPARCOS build, on every host and compiler, implements SPARC quad (IEEE
 binary128) instructions with the bundled Berkeley SoftFloat in
 `third_party/softfloat`, so quad results are identical and correctly rounded
 everywhere. Host implementations differ: for example, Ubuntu 22.04's libquadmath
-returns `sqrtq(2)` one ulp too large. `mr.bat`/`m.bat` build it with
-`tools/build-softfloat.bat`, `tools/build-host.sh` compiles it for Linux and
+returns `sqrtq(2)` one ulp too large.
+`tools/build-host.py` compiles it for Windows, Linux and
 macOS (defining `SPARCOS_SOFTFLOAT`), and the nested builder compiles it for each
 target with that target's byte order and places the required
 `SoftFloat-LICENSE.txt` beside the executable.
