@@ -210,7 +210,11 @@ class BuildCommandTests(unittest.TestCase):
             self.assertEqual(self.builder.posix_compiler({'CXX':'custom compiler'}), 'custom compiler')
 
     def test_mingw_softfloat_uses_matching_c_driver(self):
-        with tempfile.TemporaryDirectory() as temp, patch.object(self.builder, 'run') as run:
+        with tempfile.TemporaryDirectory() as temp, patch.object(self.builder, 'run') as run, \
+                patch.object(self.builder, 'SOFTFLOAT', Path(temp)):
+            source = Path(temp) / 'source'
+            source.mkdir()
+            (source / 'f128_add.c').touch()
             for prefix in ('', 'x86_64-w64-mingw32-'):
                 driver = Path(temp) / (prefix + 'g++.exe')
                 self.builder.compile_softfloat(str(driver), 'mingw', [], Path(temp), {})
